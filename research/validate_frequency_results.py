@@ -13,7 +13,8 @@ DATASETS = {
     "matched_10": Path("frequency-results-no-zec-matched/summary.json"),
     "extended_10": Path("frequency-results-no-zec-extended/summary.json"),
 }
-REQUIRED_COSTS = (0.15, 0.20, 0.25)
+REQUIRED_COSTS = (0.15, 0.20)  # hard acceptance costs
+SENSITIVITY_COSTS = (0.25,)  # reported, not a hard gate
 MIN_PERIOD_TRADES = 30
 MIN_FOLD_TRADES = 8
 BOOTSTRAP_BLOCKS = (2, 4, 8)
@@ -61,7 +62,7 @@ def diagnostic_coverage(config, loaded):
             issues.append(f"artifact contains {len(summary['errors'])} data errors")
 
         for period in ("train", "holdout"):
-            for cost in REQUIRED_COSTS:
+            for cost in (*REQUIRED_COSTS, *SENSITIVITY_COSTS):
                 row = cost_row(summary, config, period, cost)
                 if row is None:
                     issues.append(f"missing unique cost-stress row: {period} +{cost:.2f}R")
@@ -591,6 +592,7 @@ def main():
         "rules": {
             "minimum_trades_per_train_and_holdout_period": MIN_PERIOD_TRADES,
             "required_extra_costs_R_per_trade": list(REQUIRED_COSTS),
+            "non_gating_sensitivity_costs_R_per_trade": list(SENSITIVITY_COSTS),
             "walk_forward_folds": {
                 "standard": 5,
                 "dense": 7,
@@ -625,7 +627,7 @@ def main():
                 "require_positive_net_R_and_PF_above_1_after_costs": [0.15, 0.20],
                 "all_evaluated_test_folds_must_pass": True,
             },
-            "note": "These conservative screening rules reduce winner's-curse risk but do not prove future profitability. +0.25R is reported as sensitivity, not a hard gate.",
+            "note": "These conservative screening rules reduce winner\u0027s-curse risk but do not prove future profitability. +0.25R is reported as sensitivity, not a hard gate.",
         },
         "common_configuration_count": len(common_configs),
         "fully_diagnosed_configuration_count": len(fully_diagnosed),
