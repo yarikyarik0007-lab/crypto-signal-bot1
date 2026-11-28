@@ -1582,10 +1582,20 @@ async def main():
             round(gross_win / gross_loss, 3) if gross_loss > 0
             else (999 if gross_win > 0 else 0)
         )
+        net_020 = sum(float(r.get("net_R_after_extra_0.20R", 0.0)) for r in rows)
+        gross_win_020 = sum(float(r.get("gross_profit_R_after_extra_0.20R", 0.0)) for r in rows)
+        gross_loss_020 = sum(float(r.get("gross_loss_R_after_extra_0.20R", 0.0)) for r in rows)
+        pf_020 = (
+            round(gross_win_020 / gross_loss_020, 3) if gross_loss_020 > 0
+            else (999 if gross_win_020 > 0 else 0)
+        )
         return {
             "trades": total_trades,
             "net_R_after_extra_0.15R": round(net, 3),
             "PF_after_extra_0.15R": combined_pf,
+            "net_R_after_extra_0.20R": round(net_020, 3),
+            "PF_after_extra_0.20R": pf_020,
+            "worst_stressed_net_R": round(min(net, net_020), 3),
             "max_fold_drawdown_R": round(max(
                 (float(r.get("max_drawdown_R_after_extra_0.15R", 0.0)) for r in rows), default=0.0
             ), 3),
@@ -1618,14 +1628,16 @@ async def main():
                     if r["config"] == cfg["name"] and int(r["fold"]) in prior_folds
                 ]
                 prior_by_fold = {int(r["fold"]): r for r in prior_rows}
-                # Avoid selecting on one aggregate winner: every prior fold must
-                # have at least 10 completed trades and remain profitable after
-                # +0.15R/trade stress. This is deliberately conservative.
+                # Avoid selecting on one aggregate winner: each prior fold must
+                # have enough trades and remain profitable at both required cost levels.
+                # Selection uses the worse of +0.15R/+0.20R to reduce cost-specific tuning.
                 if any(
                     fold not in prior_by_fold
                     or int(prior_by_fold[fold].get("trades", 0)) < 10
                     or float(prior_by_fold[fold].get("net_R_after_extra_0.15R", 0.0)) <= 0
                     or float(prior_by_fold[fold].get("PF_after_extra_0.15R", 0.0)) <= 1.0
+                    or float(prior_by_fold[fold].get("net_R_after_extra_0.20R", 0.0)) <= 0
+                    or float(prior_by_fold[fold].get("PF_after_extra_0.20R", 0.0)) <= 1.0
                     for fold in prior_folds
                 ):
                     continue
@@ -1634,6 +1646,8 @@ async def main():
                     train_stats["trades"] >= 30
                     and train_stats["net_R_after_extra_0.15R"] > 0
                     and train_stats["PF_after_extra_0.15R"] > 1.0
+                    and train_stats["net_R_after_extra_0.20R"] > 0
+                    and train_stats["PF_after_extra_0.20R"] > 1.0
                 ):
                     ranked.append((train_stats, cfg))
             if not ranked:
@@ -1648,8 +1662,8 @@ async def main():
             train_stats, selected_cfg = max(
                 ranked,
                 key=lambda item: (
-                    item[0]["net_R_after_extra_0.15R"],
-                    item[0]["PF_after_extra_0.15R"],
+                    item[0]["worst_stressed_net_R"],
+                    item[0]["PF_after_extra_0.20R"],
                     -item[0]["max_fold_drawdown_R"],
                 ),
             )
