@@ -608,6 +608,154 @@ def validate_concurrency_metrics():
         raise RuntimeError(f"Concurrent exposure self-check failed: {result}")
 
 
+def execution_diagnostics(trades):
+    """Count realized exit mechanisms without changing performance calculations."""
+    reasons = {}
+    gap_adverse_slippage_r = 0.0
+    completed_gap_exits = 0
+    for trade in trades:
+        reason = str(trade.get("exit_reason") or "unknown")
+        reasons[reason] = reasons.get(reason, 0) + 1
+        if reason not in {"gap_stop", "gap_breakeven", "target_gap"}:
+            continue
+        if trade.get("r") is None or trade.get("censored", False):
+            continue
+        completed_gap_exits += 1
+        if reason == "gap_stop":
+            reference_r = -1.0 - float(bot.BT_FEE_R)
+            gap_adverse_slippage_r += max(0.0, reference_r - float(trade["r"]))
+        elif reason == "gap_breakeven":
+            reference_r = -float(bot.BT_FEE_R)
+            gap_adverse_slippage_r += max(0.0, reference_r - float(trade["r"]))
+    gap_stop = reasons.get("gap_stop", 0)
+    gap_breakeven = reasons.get("gap_breakeven", 0)
+    target_gap = reasons.get("target_gap", 0)
+    return {
+        "exit_reason_counts": dict(sorted(reasons.items())),
+        "gap_stop_count": gap_stop,
+        "gap_breakeven_count": gap_breakeven,
+        "target_gap_count": target_gap,
+        "gap_related_exit_count": gap_stop + gap_breakeven + target_gap,
+        "completed_gap_related_exit_count": completed_gap_exits,
+        "gap_adverse_slippage_R": round(gap_adverse_slippage_r, 6),
+    }
+
+
+def validate_execution_diagnostics():
+    """Deterministic check for gap-exit accounting and adverse stop slippage."""
+    sample = [
+        {"exit_reason": "gap_stop", "r": -3.0, "censored": False},
+        {"exit_reason": "gap_breakeven", "r": -0.10, "censored": False},
+        {"exit_reason": "target_gap", "r": 2.0, "censored": False},
+        {"exit_reason": "stop", "r": -1.0, "censored": False},
+        {"exit_reason": "censored_window_end", "r": None, "censored": True},
+    ]
+    result = execution_diagnostics(sample)
+    expected_gap_events = 3
+    if (
+        result["gap_stop_count"] != 1
+        or result["gap_breakeven_count"] != 1
+        or result["target_gap_count"] != 1
+        or result["gap_related_exit_count"] != expected_gap_events
+        or result["completed_gap_related_exit_count"] != expected_gap_events
+        or result["gap_adverse_slippage_R"] <= 0
+    ):
+        raise RuntimeError(f"Gap-execution diagnostics self-check failed: {result}")
+
+
+def compare_gap_execution(trades_cache, base_config, gap_config, period):
+    """Compare matched entries for a baseline and its gap-aware execution twin."""
+    baseline, gap_aware = [], []
+    for coin in COINS:
+        baseline.extend(
+            (coin, trade) for trade in trades_cache.get((base_config, coin, period), [])
+        )
+        gap_aware.extend(
+            (coin, trade) for trade in trades_cache.get((gap_config, coin, period), [])
+        )
+
+    def key(item):
+        coin, trade = item
+        price = trade.get("entry_price")
+        return (
+            coin,
+            trade.get("entry_time"),
+            trade.get("direction"),
+            round(float(price), 12) if price is not None else None,
+        )
+
+    def grouped(items):
+        result = {}
+        for item in items:
+            result.setdefault(key(item), []).append(item[1])
+        for values in result.values():
+            values.sort(key=lambda trade: (trade.get("exit_time") or 0, trade.get("exit_reason") or ""))
+        return result
+
+    base_groups, gap_groups = grouped(baseline), grouped(gap_aware)
+    matched = 0
+    changed_exit = 0
+    changed_realized_r = 0
+    matched_delta_r = 0.0
+    matched_base_net = 0.0
+    matched_gap_net = 0.0
+    for trade_key in set(base_groups) & set(gap_groups):
+        base_rows, gap_rows = base_groups[trade_key], gap_groups[trade_key]
+        for base_trade, gap_trade in zip(base_rows, gap_rows):
+            matched += 1
+            if base_trade.get("exit_reason") != gap_trade.get("exit_reason"):
+                changed_exit += 1
+            base_r, gap_r = base_trade.get("r"), gap_trade.get("r")
+            if base_r is not None and not base_trade.get("censored", False):
+                matched_base_net += float(base_r)
+            if gap_r is not None and not gap_trade.get("censored", False):
+                matched_gap_net += float(gap_r)
+            if (
+                base_r is not None and gap_r is not None
+                and not base_trade.get("censored", False)
+                and not gap_trade.get("censored", False)
+            ):
+                delta = float(gap_r) - float(base_r)
+                matched_delta_r += delta
+                if abs(delta) > 1e-6:
+                    changed_realized_r += 1
+
+    base_net = sum(
+        float(trade["r"]) for _, trade in baseline
+        if trade.get("r") is not None and not trade.get("censored", False)
+    )
+    gap_net = sum(
+        float(trade["r"]) for _, trade in gap_aware
+        if trade.get("r") is not None and not trade.get("censored", False)
+    )
+    base_diag = execution_diagnostics([trade for _, trade in baseline])
+    gap_diag = execution_diagnostics([trade for _, trade in gap_aware])
+    matched_count = sum(
+        min(len(base_groups[k]), len(gap_groups[k]))
+        for k in set(base_groups) & set(gap_groups)
+    )
+    return {
+        "baseline_config": base_config,
+        "gap_aware_config": gap_config,
+        "period": period,
+        "baseline_trade_count": len(baseline),
+        "gap_aware_trade_count": len(gap_aware),
+        "matched_entry_count": matched_count,
+        "unmatched_baseline_trade_count": len(baseline) - matched_count,
+        "unmatched_gap_aware_trade_count": len(gap_aware) - matched_count,
+        "changed_exit_reason_count_on_matched_entries": changed_exit,
+        "changed_realized_R_count_on_matched_entries": changed_realized_r,
+        "matched_baseline_net_R": round(matched_base_net, 6),
+        "matched_gap_aware_net_R": round(matched_gap_net, 6),
+        "matched_net_R_delta": round(matched_delta_r, 6),
+        "baseline_total_net_R": round(base_net, 6),
+        "gap_aware_total_net_R": round(gap_net, 6),
+        "total_net_R_delta": round(gap_net - base_net, 6),
+        "baseline_exit_diagnostics": base_diag,
+        "gap_aware_exit_diagnostics": gap_diag,
+    }
+
+
 def metrics(trades, days, extra_cost_r=0.0):
     # Only fully resolved trades belong in performance statistics.
     completed = [
@@ -1005,6 +1153,7 @@ def validated_fast_regimes(candles):
 
 async def main():
     validate_concurrency_metrics()
+    validate_execution_diagnostics()
     errors, results, all_rows = [], [], []
     regimes_cache = {}
     htf_cache = {}
@@ -1208,6 +1357,7 @@ async def main():
                             "evaluation_start_utc": evaluation_start,
                             "split_utc": split_time, "evaluation_end_utc": common_end,
                             **metrics(trades, days),
+                            **execution_diagnostics(trades),
                         }
                         all_rows.append(row)
                     print(f"{cfg['name']} {coin}: train={len(train_trades)}, holdout={len(test_trades)}")
@@ -1230,7 +1380,8 @@ async def main():
                 else max(1, (common_end - split_time) / 86400000)
             )
             summary = {"config": cfg["name"], "period": period,
-                       **metrics(trades, days)}
+                       **metrics(trades, days),
+                       **execution_diagnostics(trades)}
             summaries.append(summary)
             base_stats = summary
             previous_stats = base_stats
@@ -1384,6 +1535,7 @@ async def main():
                     "start_fraction": start_frac, "end_fraction": end_frac,
                     "start_utc": fold_start_utc, "end_utc": fold_end_utc,
                     **metrics(selected, days),
+                    **execution_diagnostics(selected),
                 }
                 fold_coin_rows.append(add_cost_stress(coin_row, selected, days))
             fold_days = max(1, (fold_end_utc - fold_start_utc) / 86400000)
@@ -1392,6 +1544,7 @@ async def main():
                 "start_fraction": start_frac, "end_fraction": end_frac,
                 "start_utc": fold_start_utc, "end_utc": fold_end_utc,
                 **metrics(fold_trades, fold_days),
+                **execution_diagnostics(fold_trades),
             }
             walk_forward.append(add_cost_stress(fold_row, fold_trades, fold_days))
             walk_forward.extend(fold_coin_rows)
@@ -1446,6 +1599,7 @@ async def main():
                 "start_fraction": round(start_frac, 6), "end_fraction": round(end_frac, 6),
                 "start_utc": fold_start_utc, "end_utc": fold_end_utc,
                 **metrics(fold_trades, fold_days),
+                **execution_diagnostics(fold_trades),
             }
             walk_forward_dense.append(add_cost_stress(dense_row, fold_trades, fold_days))
 
@@ -1505,6 +1659,7 @@ async def main():
                 "test_start_utc": test_start_utc,
                 "test_end_utc": test_end_utc,
                 **metrics(fold_trades, fold_days),
+                **execution_diagnostics(fold_trades),
             }
             rolling_walk_forward.append(add_cost_stress(rolling_row, fold_trades, fold_days))
             test_start_utc = test_end_utc
@@ -1561,6 +1716,7 @@ async def main():
                 "test_window_days": rolling_21d_test_days,
                 "test_start_utc": test_start_utc, "test_end_utc": test_end_utc,
                 **metrics(fold_trades, fold_days),
+                **execution_diagnostics(fold_trades),
             }
             rolling_21d_walk_forward.append(add_cost_stress(rolling_21d_row, fold_trades, fold_days))
             test_start_utc = test_end_utc
@@ -2025,6 +2181,18 @@ async def main():
                         **uncertainty,
                     })
 
+    gap_pairs = [
+        ("N1_1h_long_local_and_btc4h_rr_2_0_strict", "P1_1h_long_n1_gap_aware_stop_rr_2_0"),
+        ("N2_1h_short_local_and_btc4h_rr_2_0_strict", "P2_1h_short_n2_gap_aware_stop_rr_2_0"),
+        ("N3_1h_long_btc4h_persistence_2_rr_2_0", "P3_1h_long_n3_persistence_gap_aware_stop_rr_2_0"),
+        ("N4_1h_short_btc4h_persistence_2_rr_2_0", "P4_1h_short_n4_persistence_gap_aware_stop_rr_2_0"),
+    ]
+    gap_execution_comparison = [
+        compare_gap_execution(trades_cache, base_name, gap_name, period)
+        for base_name, gap_name in gap_pairs
+        for period in ("train", "holdout")
+    ]
+
     with (OUT / "per_coin.csv").open("w", newline="") as f:
         fields = list(all_rows[0].keys()) if all_rows else ["config", "coin", "period"]
         writer = csv.DictWriter(f, fieldnames=fields)
@@ -2074,6 +2242,13 @@ async def main():
         },
         "nested_walk_forward_dense": nested_walk_forward_dense,
         "bootstrap_uncertainty": bootstrap_uncertainty,
+        "execution_diagnostics_method": {
+            "counts": ["gap_stop", "gap_breakeven", "target_gap", "all exit reasons"],
+            "gap_adverse_slippage_R": "Extra loss versus a stop-price or breakeven-price fill, after the existing per-trade fee; target gaps remain limit-filled at the target.",
+            "gap_variant_comparison": "Matched by coin, entry timestamp, direction and entry price for N1/P1 through N4/P4; unmatched entries are reported separately.",
+            "note": "Diagnostics only; no entry, exit, fill or cost-stress rules are changed by this instrumentation.",
+        },
+        "gap_execution_comparison": gap_execution_comparison,
         "concurrent_exposure_method": {
             "position_interval": "entry_time to exposure_end_time",
             "intrabar_stop_target_exit": "conservatively held through the exit candle close",
