@@ -756,6 +756,72 @@ def compare_gap_execution(trades_cache, base_config, gap_config, period):
     }
 
 
+
+def validate_gap_execution_comparison():
+    """Deterministic check for matched, unmatched and censored gap-variant trades."""
+    coin = COINS[0]
+    baseline_matched = {
+        "entry_time": 100, "direction": "long", "entry_price": 100.0,
+        "exit_time": 200, "exit_reason": "stop", "r": -1.0, "censored": False,
+    }
+    gap_matched = {
+        "entry_time": 100, "direction": "long", "entry_price": 100.0,
+        "exit_time": 190, "exit_reason": "gap_stop", "r": -1.5, "censored": False,
+    }
+    baseline_censored = {
+        "entry_time": 110, "direction": "short", "entry_price": 101.0,
+        "exit_time": 210, "exit_reason": "censored_window_end", "r": None, "censored": True,
+    }
+    gap_censored = {
+        "entry_time": 110, "direction": "short", "entry_price": 101.0,
+        "exit_time": 215, "exit_reason": "censored_window_end", "r": None, "censored": True,
+    }
+    baseline_unmatched = {
+        "entry_time": 300, "direction": "long", "entry_price": 103.0,
+        "exit_time": 400, "exit_reason": "target", "r": 0.5, "censored": False,
+    }
+    gap_unmatched = {
+        "entry_time": 500, "direction": "long", "entry_price": 104.0,
+        "exit_time": 600, "exit_reason": "target", "r": 0.25, "censored": False,
+    }
+    cache = {
+        ("baseline", coin, "holdout"): [
+            baseline_matched, baseline_censored, baseline_unmatched,
+        ],
+        ("gap-aware", coin, "holdout"): [
+            gap_matched, gap_censored, gap_unmatched,
+        ],
+    }
+    result = compare_gap_execution(cache, "baseline", "gap-aware", "holdout")
+    expected = {
+        "matched_entry_count": 2,
+        "unmatched_baseline_trade_count": 1,
+        "unmatched_gap_aware_trade_count": 1,
+        "changed_exit_reason_count_on_matched_entries": 1,
+        "changed_realized_R_count_on_matched_entries": 1,
+        "matched_baseline_net_R": -1.0,
+        "matched_gap_aware_net_R": -1.5,
+        "matched_net_R_delta": -0.5,
+        "baseline_total_net_R": -0.5,
+        "gap_aware_total_net_R": -1.25,
+        "total_net_R_delta": -0.75,
+    }
+    for key, value in expected.items():
+        observed = result.get(key)
+        if isinstance(value, float):
+            if observed is None or abs(float(observed) - value) > 1e-9:
+                raise RuntimeError(
+                    f"Gap comparison self-check failed for {key}: {observed} != {value}"
+                )
+        elif observed != value:
+            raise RuntimeError(
+                f"Gap comparison self-check failed for {key}: {observed} != {value}"
+            )
+    if result["gap_aware_exit_diagnostics"]["gap_stop_count"] != 1:
+        raise RuntimeError(f"Gap comparison missed the gap stop: {result}")
+    if result["gap_aware_exit_diagnostics"]["gap_adverse_slippage_R"] <= 0:
+        raise RuntimeError(f"Gap comparison missed adverse stop slippage: {result}")
+
 def metrics(trades, days, extra_cost_r=0.0):
     # Only fully resolved trades belong in performance statistics.
     completed = [
@@ -1154,6 +1220,7 @@ def validated_fast_regimes(candles):
 async def main():
     validate_concurrency_metrics()
     validate_execution_diagnostics()
+    validate_gap_execution_comparison()
     errors, results, all_rows = [], [], []
     regimes_cache = {}
     htf_cache = {}
