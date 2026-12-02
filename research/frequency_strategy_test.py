@@ -822,6 +822,87 @@ def validate_gap_execution_comparison():
     if result["gap_aware_exit_diagnostics"]["gap_adverse_slippage_R"] <= 0:
         raise RuntimeError(f"Gap comparison missed adverse stop slippage: {result}")
 
+
+def nested_fold_is_eligible(row, minimum_trades):
+    """Require each selection fold to survive both mandatory cost stresses."""
+    if row is None or int(row.get("trades", 0)) < minimum_trades:
+        return False
+    return (
+        float(row.get("net_R_after_extra_0.15R", 0.0)) > 0
+        and float(row.get("PF_after_extra_0.15R", 0.0)) > 1.0
+        and float(row.get("net_R_after_extra_0.20R", 0.0)) > 0
+        and float(row.get("PF_after_extra_0.20R", 0.0)) > 1.0
+    )
+
+
+def nested_stats_is_eligible(stats):
+    """Require the combined prior-fold sample to survive both cost stresses."""
+    return (
+        int(stats.get("trades", 0)) >= 30
+        and float(stats.get("net_R_after_extra_0.15R", 0.0)) > 0
+        and float(stats.get("PF_after_extra_0.15R", 0.0)) > 1.0
+        and float(stats.get("net_R_after_extra_0.20R", 0.0)) > 0
+        and float(stats.get("PF_after_extra_0.20R", 0.0)) > 1.0
+    )
+
+
+def nested_selection_rank(stats):
+    """Rank by worst mandatory stressed Net R, then +0.20R PF and drawdown."""
+    return (
+        float(stats["worst_stressed_net_R"]),
+        float(stats["PF_after_extra_0.20R"]),
+        -float(stats["max_fold_drawdown_R"]),
+    )
+
+
+def validate_nested_selection_rules():
+    """Guard against dense selection reverting to the easier +0.15R-only rule."""
+    fragile_fold = {
+        "trades": 12,
+        "net_R_after_extra_0.15R": 3.0,
+        "PF_after_extra_0.15R": 1.2,
+        "net_R_after_extra_0.20R": -0.2,
+        "PF_after_extra_0.20R": 0.98,
+    }
+    robust_fold = {
+        "trades": 12,
+        "net_R_after_extra_0.15R": 2.0,
+        "PF_after_extra_0.15R": 1.15,
+        "net_R_after_extra_0.20R": 1.0,
+        "PF_after_extra_0.20R": 1.08,
+    }
+    if nested_fold_is_eligible(fragile_fold, 8):
+        raise RuntimeError("Nested selection accepted a fold that fails +0.20R")
+    if not nested_fold_is_eligible(robust_fold, 8):
+        raise RuntimeError("Nested selection rejected a fold that passes both costs")
+    if nested_fold_is_eligible(robust_fold, 13):
+        raise RuntimeError("Nested selection ignored its per-fold minimum trade count")
+    robust_aggregate = {
+        "trades": 40,
+        "net_R_after_extra_0.15R": 8.0,
+        "PF_after_extra_0.15R": 1.2,
+        "net_R_after_extra_0.20R": 5.0,
+        "PF_after_extra_0.20R": 1.1,
+        "worst_stressed_net_R": 5.0,
+        "max_fold_drawdown_R": 6.0,
+    }
+    weaker_aggregate = {
+        "trades": 40,
+        "net_R_after_extra_0.15R": 12.0,
+        "PF_after_extra_0.15R": 1.4,
+        "net_R_after_extra_0.20R": 3.0,
+        "PF_after_extra_0.20R": 1.05,
+        "worst_stressed_net_R": 3.0,
+        "max_fold_drawdown_R": 3.0,
+    }
+    if not nested_stats_is_eligible(robust_aggregate):
+        raise RuntimeError("Nested selection rejected a sample that passes both mandatory costs")
+    if nested_stats_is_eligible({**robust_aggregate, "net_R_after_extra_0.20R": -1.0}):
+        raise RuntimeError("Nested selection accepted aggregate negative Net R at +0.20R")
+    if nested_selection_rank(robust_aggregate) <= nested_selection_rank(weaker_aggregate):
+        raise RuntimeError("Nested selection ranking did not prioritize worst stressed Net R")
+
+
 def metrics(trades, days, extra_cost_r=0.0):
     # Only fully resolved trades belong in performance statistics.
     completed = [
@@ -1221,6 +1302,7 @@ async def main():
     validate_concurrency_metrics()
     validate_execution_diagnostics()
     validate_gap_execution_comparison()
+    validate_nested_selection_rules()
     errors, results, all_rows = [], [], []
     regimes_cache = {}
     htf_cache = {}
@@ -1792,7 +1874,7 @@ async def main():
     # Nested, chronological model-selection check. For each interval, choose a
     # predeclared candidate using only earlier walk-forward folds, then score it
     # on the next fold. This is stricter than selecting the best config after
-    # inspecting all five folds. Extra 0.15R/trade is used for ranking.
+    # inspecting all five folds. Ranking uses the worse of both mandatory cost stresses.
     aggregate_wf = [r for r in walk_forward if "coin" not in r]
     nested_walk_forward = []
 
@@ -1855,23 +1937,12 @@ async def main():
                 # have enough trades and remain profitable at both required cost levels.
                 # Selection uses the worse of +0.15R/+0.20R to reduce cost-specific tuning.
                 if any(
-                    fold not in prior_by_fold
-                    or int(prior_by_fold[fold].get("trades", 0)) < 10
-                    or float(prior_by_fold[fold].get("net_R_after_extra_0.15R", 0.0)) <= 0
-                    or float(prior_by_fold[fold].get("PF_after_extra_0.15R", 0.0)) <= 1.0
-                    or float(prior_by_fold[fold].get("net_R_after_extra_0.20R", 0.0)) <= 0
-                    or float(prior_by_fold[fold].get("PF_after_extra_0.20R", 0.0)) <= 1.0
+                    not nested_fold_is_eligible(prior_by_fold.get(fold), 10)
                     for fold in prior_folds
                 ):
                     continue
                 train_stats = combine_stressed_fold_rows(prior_rows)
-                if (
-                    train_stats["trades"] >= 30
-                    and train_stats["net_R_after_extra_0.15R"] > 0
-                    and train_stats["PF_after_extra_0.15R"] > 1.0
-                    and train_stats["net_R_after_extra_0.20R"] > 0
-                    and train_stats["PF_after_extra_0.20R"] > 1.0
-                ):
+                if nested_stats_is_eligible(train_stats):
                     ranked.append((train_stats, cfg))
             if not ranked:
                 nested_walk_forward.append({
@@ -1884,11 +1955,7 @@ async def main():
                 continue
             train_stats, selected_cfg = max(
                 ranked,
-                key=lambda item: (
-                    item[0]["worst_stressed_net_R"],
-                    item[0]["PF_after_extra_0.20R"],
-                    -item[0]["max_fold_drawdown_R"],
-                ),
+                key=lambda item: nested_selection_rank(item[0]),
             )
             test_rows = [
                 r for r in aggregate_wf
@@ -1933,8 +2000,8 @@ async def main():
             })
 
     # Nested check over the seven denser folds. Require at least three prior
-    # folds, >=8 trades in every prior fold, and positive PF/net R after +0.15R
-    # stress in every prior fold before a candidate can be selected.
+    # folds, >=8 trades in every prior fold, and positive PF/net R after both
+    # mandatory cost stresses before a candidate can be selected.
     aggregate_dense_wf = walk_forward_dense
     nested_walk_forward_dense = []
     for interval in sorted({cfg["interval"] for cfg in CONFIGS}):
@@ -1964,19 +2031,12 @@ async def main():
                 ]
                 by_fold = {int(row["fold"]): row for row in prior_rows}
                 if any(
-                    fold not in by_fold
-                    or int(by_fold[fold].get("trades", 0)) < 8
-                    or float(by_fold[fold].get("net_R_after_extra_0.15R", 0.0)) <= 0
-                    or float(by_fold[fold].get("PF_after_extra_0.15R", 0.0)) <= 1.0
+                    not nested_fold_is_eligible(by_fold.get(fold), 8)
                     for fold in prior_folds
                 ):
                     continue
                 stats = combine_stressed_fold_rows(prior_rows)
-                if (
-                    stats["trades"] >= 30
-                    and stats["net_R_after_extra_0.15R"] > 0
-                    and stats["PF_after_extra_0.15R"] > 1.0
-                ):
+                if nested_stats_is_eligible(stats):
                     ranked.append((stats, cfg))
             if not ranked:
                 nested_walk_forward_dense.append({
@@ -1987,11 +2047,7 @@ async def main():
                 continue
             train_stats, selected_cfg = max(
                 ranked,
-                key=lambda item: (
-                    item[0]["net_R_after_extra_0.15R"],
-                    item[0]["PF_after_extra_0.15R"],
-                    -item[0]["max_fold_drawdown_R"],
-                ),
+                key=lambda item: nested_selection_rank(item[0]),
             )
             test_rows = [
                 row for row in aggregate_dense_wf
@@ -2011,6 +2067,9 @@ async def main():
                 "selection_trades": train_stats["trades"],
                 "selection_net_R_after_extra_0.15R": train_stats["net_R_after_extra_0.15R"],
                 "selection_PF_after_extra_0.15R": train_stats["PF_after_extra_0.15R"],
+                "selection_net_R_after_extra_0.20R": train_stats["net_R_after_extra_0.20R"],
+                "selection_PF_after_extra_0.20R": train_stats["PF_after_extra_0.20R"],
+                "selection_worst_stressed_net_R": train_stats["worst_stressed_net_R"],
                 "test_trades": test_row["trades"],
                 "test_win_rate_pct": test_row["win_rate_pct"],
                 "test_profit_factor": test_row["profit_factor"],
