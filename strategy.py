@@ -1,0 +1,238 @@
+"""Скальп 15м (лонг и шорт), тренд 1ч. Запуск: python strategy.py"""
+import asyncio, datetime, logging, time
+
+M15, H1 = 900_000, 3_600_000
+FEE = 0.0012         # комиссия вход + выход 0.1% и проскальзывание 0.02%
+DAY_STOP_R = -3.0
+COOLDOWN = 16        # свечей после закрытия (4 часа, как в базе)
+
+def apply(g):
+    ema, rsi_, macd_, atr_ = g["_ema_last"], g["compute_rsi"], g["compute_macd"], g["compute_atr"]
+    fetch_orig = g["fetch_historical_klines"]
+
+    def hours(k):
+        out = {}
+        for c in k:
+            out.setdefault(c["t"] // H1, []).append(c)
+        return [v[-1]["c"] for v in out.values() if len(v) == 4]
+
+    def evaluate(k):
+        """k: закрытые 15м свечи, последние 400."""
+        s, prev = k[-1], k[-61:-3]
+        avg = sum(c["v"] for c in k[-21:-1]) / 20
+        if not avg or s["v"] < avg * 1.2:
+            return None
+        h1 = hours(k)
+        if len(h1) < 50:
+            return None
+        f, sl_ = ema(h1, 20), ema(h1, 50)
+        if f > sl_ and h1[-1] > sl_ and s["c"] > s["o"]:
+            d = 1
+        elif f < sl_ and h1[-1] < sl_ and s["c"] < s["o"]:
+            d = -1
+        else:
+            return None
+        hi = max(range(len(prev)), key=lambda i: prev[i]["h"])
+        lo = min(range(len(prev)), key=lambda i: prev[i]["l"])
+        top, bot = prev[hi]["h"], prev[lo]["l"]
+        levels = []
+        for i in range(2, len(prev) - 2):          # заметные максимумы и минимумы
+            seg = prev[i-2:i+3]
+            if prev[i]["h"] == max(c["h"] for c in seg): levels.append(prev[i]["h"])
+            if prev[i]["l"] == min(c["l"] for c in seg): levels.append(prev[i]["l"])
+        if (d == 1 and lo < hi) or (d == -1 and hi < lo):   # Фибоначчи 0.5 и 0.618
+            base = top if d == 1 else bot
+            levels += [base - d * (top - bot) * x for x in (0.5, 0.618)]
+        touch = s["l"] if d == 1 else s["h"]
+        hit = [x for x in levels if (touch - x) * d <= x * 0.002 and (s["c"] - x) * d > 0
+               and abs(touch - x) <= x * 0.004]
+        if not hit:
+            return None
+        level = min(hit, key=lambda x: abs(touch - x))
+        closes = [c["c"] for c in k[-200:]]
+        r = rsi_(closes)
+        m, mp = macd_(closes), macd_(closes[:-1])
+        vp = {}                                    # горизонтальный объём
+        lows, highs = min(c["l"] for c in k[-100:]), max(c["h"] for c in k[-100:])
+        step = (highs - lows) / 40 or 1
+        for c in k[-100:]:
+            b = int((c["c"] - lows) / step)
+            vp[b] = vp.get(b, 0) + c["v"]
+        poc = lows + (max(vp, key=vp.get) + 0.5) * step
+        ok = [(45 <= r <= 68) if d == 1 else (32 <= r <= 55),
+              (m["hist"] - mp["hist"]) * d > 0,
+              abs(poc - level) <= level * 0.005]
+        if sum(ok) < 2:
+            return None
+        price, atr = s["c"], atr_(k[-100:])
+        dist = max(1.2 * atr, (price - touch) * d + 0.2 * atr)
+        if not 0.003 <= dist / price <= 0.03:
+            return None
+        names = [n for n, v in zip(("RSI", "MACD", "объём у уровня"), ok) if v]
+        return {"direction": "LONG" if d == 1 else "SHORT", "entry_price": price,
+                "sl_price": price - d * dist, "tp_price": price + d * dist * 2, "rr": 2.0,
+                "regime": "TREND_UP" if d == 1 else "TREND_DOWN",
+                "reason": "15м отскок от уровня, объём, " + ", ".join(names)}
+
+    def outcome(direction, entry, stop, take, c):
+        d = 1 if direction == "LONG" else -1
+        hit_sl = c["l"] <= stop if d == 1 else c["h"] >= stop
+        hit_tp = c["h"] >= take if d == 1 else c["l"] <= take
+        if not (hit_sl or hit_tp):
+            return None
+        risk = abs(entry - stop)
+        gross = -1.0 if hit_sl else abs(take - entry) / risk   # обе в свече: стоп
+        r = round(gross - FEE * entry / risk, 2)
+        return ("LOSS" if hit_sl else "WIN"), r
+
+    def run_backtest(k, **_):
+        trades, i = [], 400
+        while i < len(k) - 1:
+            sig = evaluate(k[i-399:i+1])
+            if not sig:
+                i += 1
+                continue
+            for j in range(i + 1, len(k)):
+                res = outcome(sig["direction"], sig["entry_price"], sig["sl_price"], sig["tp_price"], k[j])
+                if res:
+                    break
+            else:
+                break                              # незакрытую сделку не считаем
+            trades.append({"dir": sig["direction"], "r": res[1], "regime": sig["regime"],
+                           "entry_time": k[i+1]["t"], "exit_time": k[j]["t"]})
+            i = j + COOLDOWN
+        return trades
+
+    async def fetch(symbol, interval="4h", target=1000):
+        if target == 4000:                         # кнопки бэктеста
+            interval, target = "15m", 5000
+        return await fetch_orig(symbol, interval=interval, target=target)
+
+    async def closed(coin, target):
+        k = await fetch_orig(g["BINGX_SYMBOL"][coin], interval="15m", target=target)
+        return [c for c in k if c["t"] + M15 <= time.time() * 1000]
+
+    seen = {}
+
+    async def check_live_signals():
+        pool = g["_DB_POOL"]
+        if pool is None:
+            return
+        for coin in g["COINS"]:
+            try:
+                last_open = int(time.time() * 1000) // M15 * M15 - M15
+                if seen.get(coin) == last_open or time.time() * 1000 - last_open - M15 > 180_000:
+                    continue                       # уже проверено или поздно входить
+                k = await closed(coin, 450)
+                if len(k) < 400 or k[-1]["t"] != last_open:
+                    continue
+                seen[coin] = last_open
+                async with pool.acquire() as conn:
+                    day = await conn.fetchval("""SELECT COALESCE(SUM(result_r), 0) FROM signals
+                        WHERE source = 'live' AND strategy_version = $1
+                        AND closed_at >= date_trunc('day', NOW())""", g["STRATEGY_VERSION"])
+                    opened = await conn.fetchval("""SELECT COUNT(*) FROM signals
+                        WHERE source = 'live' AND status = 'ACTIVE'
+                        AND strategy_version = $1""", g["STRATEGY_VERSION"])
+                if day - opened <= DAY_STOP_R:     # открытые считаем как возможный стоп
+                    continue
+                sig = await asyncio.to_thread(evaluate, k[-400:])
+                if sig:
+                    sig["coin"] = coin
+                    await g["save_live_signal"](sig)
+            except Exception:
+                logging.exception("scalp check failed: %s", coin)
+
+    async def check_outcomes():
+        pool = g["_DB_POOL"]
+        if pool is None:
+            return
+        async with pool.acquire() as conn:
+            rows = await conn.fetch("""SELECT id, coin, direction, entry_price, stop_loss,
+                take_profit, created_at FROM signals
+                WHERE source = 'live' AND status = 'ACTIVE'""")
+        for row in rows:
+            made = int(row["created_at"].timestamp() * 1000)
+            first = made // M15 * M15
+            if made - first > 200_000:
+                first += M15
+            for c in await closed(row["coin"], 1000):
+                if c["t"] < first:
+                    continue
+                res = outcome(row["direction"], row["entry_price"], row["stop_loss"], row["take_profit"], c)
+                if not res:
+                    continue
+                when = datetime.datetime.fromtimestamp((c["t"] + M15) / 1000, datetime.timezone.utc)
+                async with pool.acquire() as conn:
+                    await conn.execute("""UPDATE signals SET status = $1, result_r = $2,
+                        closed_at = $3 WHERE id = $4 AND status = 'ACTIVE'""", res[0], res[1], when, row["id"])
+                break
+
+    async def market_loop():
+        refreshed = checked = 0
+        while True:
+            try:
+                await check_live_signals()
+                if time.time() - refreshed > 300:
+                    refreshed = time.time()
+                    await g["refresh_all_market_data"]()
+                if time.time() - checked > 120:
+                    checked = time.time()
+                    await check_outcomes()
+            except Exception:
+                logging.exception("scalp loop failed")
+            await asyncio.sleep(20)
+
+    def report(title, st):
+        if not st:
+            return f"🧪 <b>{title}</b>\nСделок не было."
+        return (f"🧪 <b>{title}</b>\nСкальп 15м + тренд 1ч, до 52 дней, комиссия учтена\n\n"
+                f"Сделок: {st['count']} (LONG {st['long_count']}, SHORT {st['short_count']})\n"
+                f"В плюс: {st['win_rate']}%\nСредний результат: {st['avg_r']:+.2f}R\n"
+                f"Всего: {st['total_r']:+.2f}R\nСерия убытков: {st['max_loss_streak']}")
+
+    g.update(STRATEGY_VERSION="v1.0-scalp15m", fetch_historical_klines=fetch,
+             run_backtest=run_backtest, run_backtest_baseline=lambda *a, **kw: [],
+             market_data_loop=market_loop,
+             render_backtest=lambda coin, n, st: report(f"Бэктест · {coin}", st),
+             render_backtest_all=lambda per, st, *a: report("Бэктест по всем монетам", st))
+
+    # исправления старого бота без правки bot.py
+    parse, notify, recent = g["_parse_klines"], g["notify_channel"], g["get_recent_signals"]
+
+    def parse_sorted(payload):                     # свечи по времени
+        data = (payload or {}).get("data")
+        if data:
+            data = sorted(data, key=lambda x: int(x["time"] if isinstance(x, dict) else x[0]))
+        return parse({"data": data})
+
+    async def notify_once(sig):                    # тестовый сигнал один раз
+        if sig.get("entry_reason") == "TESTSIGNAL":
+            return True
+        return await notify(sig)
+
+    async def recent_fixed(limit=5, source="backtest"):
+        if source != "backtest" or g["_DB_POOL"] is None:
+            return await recent(limit=limit, source=source)
+        async with g["_DB_POOL"].acquire() as conn:
+            rows = await conn.fetch("""SELECT coin, direction, result_r, closed_at, created_at
+                FROM signals WHERE source = 'backtest' AND strategy_version = $1
+                AND status = 'CLOSED' ORDER BY closed_at DESC LIMIT $2""",
+                g["STRATEGY_VERSION"], limit)
+        return [dict(r) for r in rows]
+
+    async def admin_only(handler, message, data):  # /dbtest только админу
+        if (message.text or "").startswith("/dbtest"):
+            if str(message.from_user.id) != g["ADMIN_USER_ID"]:
+                return None
+        return await handler(message, data)
+
+    if "router" in g:
+        g["router"].message.middleware(admin_only)
+        g.update(_parse_klines=parse_sorted, notify_channel=notify_once, get_recent_signals=recent_fixed)
+
+
+if __name__ == "__main__":
+    import bot                                     # твой bot.py, без изменений
+    apply(vars(bot))
+    asyncio.run(bot.main())
