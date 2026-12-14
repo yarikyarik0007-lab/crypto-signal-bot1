@@ -2053,6 +2053,17 @@ def back_keyboard(coin: str | None = None) -> InlineKeyboardMarkup:
 router = Router()
 
 
+@router.channel_post()
+async def log_private_channel_id(message: Message):
+    """Временная диагностика: фиксирует ID канала при новом посте."""
+    chat = message.chat
+    logging.info(
+        "CHANNEL_ID_DISCOVERED chat_id=%s chat_type=%s title=%s",
+        chat.id, chat.type, (chat.title or "")[:100],
+    )
+
+
+
 @router.message(CommandStart())
 async def cmd_start(message: Message):
     if not _MARKET_CACHE:
