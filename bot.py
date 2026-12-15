@@ -2512,6 +2512,11 @@ async def _perform_backtest_all(message: Message):
 
         # Историю скачиваем один раз и используем для обеих стратегий.
         for index, coin in enumerate(COINS, start=1):
+            await message.edit_text(
+                "🧪 <b>Бэктест по всем монетам</b>\\n"
+                f"Обработка {index}/{len(COINS)}: <b>{coin}</b>\\n"
+                "Загружаю историю и рассчитываю сделки…"
+            )
             candles = await fetch_historical_klines(
                 BINGX_SYMBOL[coin], interval="4h", target=4000
             )
