@@ -26,9 +26,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install dependencies
-        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt pytest pytest-asyncio
       - name: Run deterministic tests
-        run: python -m unittest discover -s tests -v
+        run: python -m pytest -q
       - name: Fetch market data and compare variants
         run: python research_v11.py --candles 5000 --output research-results
       - name: Upload research report
