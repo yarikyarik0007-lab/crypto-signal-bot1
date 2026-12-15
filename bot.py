@@ -2676,7 +2676,9 @@ async def init_database() -> None:
                     entry_reason TEXT,
                     strategy_version TEXT,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                    closed_at TIMESTAMPTZ
+                    closed_at TIMESTAMPTZ,
+                    exit_reason TEXT,
+                    exit_price DOUBLE PRECISION
                 )
             """)
             await conn.execute("""
@@ -2694,6 +2696,14 @@ async def init_database() -> None:
             await conn.execute("""
                 ALTER TABLE signals
                 ADD COLUMN IF NOT EXISTS regime TEXT
+            """)
+            await conn.execute("""
+                ALTER TABLE signals
+                ADD COLUMN IF NOT EXISTS exit_reason TEXT
+            """)
+            await conn.execute("""
+                ALTER TABLE signals
+                ADD COLUMN IF NOT EXISTS exit_price DOUBLE PRECISION
             """)
             await conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_signals_source
@@ -2820,8 +2830,14 @@ async def save_backtest_signals(
         rows.append((
             coin,
             direction,
+            float(trade["entry_price"]) if trade.get("entry_price") is not None else None,
+            float(trade["stop_loss"]) if trade.get("stop_loss") is not None else None,
+            float(trade["take_profit"]) if trade.get("take_profit") is not None else None,
             float(trade.get("r", 0.0)),
             "CLOSED",
+            trade.get("entry_reason"),
+            trade.get("exit_reason"),
+            float(trade["exit_price"]) if trade.get("exit_price") is not None else None,
             strategy_version,
             trade.get("regime"),
             "backtest",
@@ -2848,9 +2864,11 @@ async def save_backtest_signals(
                 await conn.executemany(
                     """
                     INSERT INTO signals
-                        (coin, direction, result_r, status,
+                        (coin, direction, entry_price, stop_loss, take_profit,
+                         result_r, status, entry_reason, exit_reason, exit_price,
                          strategy_version, regime, source, created_at, closed_at)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+                            $11, $12, $13, $14, $15)
                     """,
                     rows,
                 )
