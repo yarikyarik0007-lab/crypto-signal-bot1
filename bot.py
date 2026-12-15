@@ -33,6 +33,9 @@ STATUS_EMOJI = {
     "WAIT": "🟡", "LONG": "🟢", "SHORT": "🔴",
 }
 
+# Telegram Bot API 9.4 native button backgrounds.
+STATUS_BUTTON_STYLE = {"INTEREST_ZONE": "primary", "LONG": "success", "SHORT": "danger"}
+
 DATA_NOTE = "📡 <i>Реальные данные BingX · вход и балл появятся позже</i>"
 
 _MARKET_CACHE: dict[str, dict] = {}
@@ -1582,8 +1585,14 @@ def render_legend() -> str:
     return "\n".join([
         "ℹ️ <b>Памятка</b>",
         "",
-        "Сейчас бот показывает реальную цену, тренд и технические",
-        "индикаторы с BingX. Цветные статусы появятся позже.",
+        "Бот показывает реальные данные BingX и цветные статусы.",
+        "",
+        "🟢 <b>LONG</b> — зелёная кнопка: сигнал на покупку.",
+        "🔴 <b>SHORT</b> — красная кнопка: сигнал на продажу.",
+        "🔵 <b>Зона интереса</b> — синяя кнопка: сетап формируется.",
+        "🟡 <b>WAIT</b> — ожидание подтверждения.",
+        "👀 <b>Наблюдение</b> · ⚪ <b>Нет сигнала</b> — нейтральные статусы.",
+        "Жёлтый и нейтральный фон Telegram для кнопок не предоставляет.",
         "",
         "<b>Индикаторы в «Деталях»</b>",
         "RSI — перекупленность/перепроданность (0–100)",
@@ -2019,30 +2028,31 @@ async def render_stats() -> str:
 def main_menu_keyboard(states: dict) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     for coin in COINS:
-        emoji = STATUS_EMOJI[states[coin]["status"]]
-        builder.button(text=f"{emoji} {coin}", callback_data=f"coin:{coin}")
+        status = states[coin]["status"]
+        emoji = STATUS_EMOJI[status]
+        builder.button(text=f"{emoji} {coin}", callback_data=f"coin:{coin}", style=STATUS_BUTTON_STYLE.get(status))
     builder.adjust(3)
     builder.row(
-        InlineKeyboardButton(text="🔄 Обновить", callback_data="refresh"),
-        InlineKeyboardButton(text="ℹ️ Памятка", callback_data="legend"),
+        InlineKeyboardButton(text="🔄 Обновить", callback_data="refresh", style="primary"),
+        InlineKeyboardButton(text="ℹ️ Памятка", callback_data="legend", style="primary"),
     )
     builder.row(
-        InlineKeyboardButton(text="📰 Новости", callback_data="news"),
-        InlineKeyboardButton(text="📊 Статистика", callback_data="stats"),
+        InlineKeyboardButton(text="📰 Новости", callback_data="news", style="primary"),
+        InlineKeyboardButton(text="📊 Статистика", callback_data="stats", style="primary"),
     )
-    builder.row(InlineKeyboardButton(text="🧪 Бэктест по всем монетам", callback_data="backtest_all"))
+    builder.row(InlineKeyboardButton(text="🧪 Бэктест по всем монетам", callback_data="backtest_all", style="primary"))
     return builder.as_markup()
 
 
 def coin_card_keyboard(coin: str) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="📋 Детали", callback_data=f"details:{coin}"),
-        InlineKeyboardButton(text="🧪 Бэктест", callback_data=f"backtest:{coin}"),
+        InlineKeyboardButton(text="📋 Детали", callback_data=f"details:{coin}", style="primary"),
+        InlineKeyboardButton(text="🧪 Бэктест", callback_data=f"backtest:{coin}", style="primary"),
     )
     builder.row(
-        InlineKeyboardButton(text="🔄 Обновить", callback_data=f"coin:{coin}"),
-        InlineKeyboardButton(text="⬅️ Назад", callback_data="back"),
+        InlineKeyboardButton(text="🔄 Обновить", callback_data=f"coin:{coin}", style="primary"),
+        InlineKeyboardButton(text="⬅️ Назад", callback_data="back", style="primary"),
     )
     return builder.as_markup()
 
@@ -2050,8 +2060,8 @@ def coin_card_keyboard(coin: str) -> InlineKeyboardMarkup:
 def back_keyboard(coin: str | None = None) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     if coin:
-        builder.row(InlineKeyboardButton(text="⬅️ К монете", callback_data=f"coin:{coin}"))
-    builder.row(InlineKeyboardButton(text="🏠 В меню", callback_data="back"))
+        builder.row(InlineKeyboardButton(text="⬅️ К монете", callback_data=f"coin:{coin}", style="primary"))
+    builder.row(InlineKeyboardButton(text="🏠 В меню", callback_data="back", style="primary"))
     return builder.as_markup()
 
 router = Router()
