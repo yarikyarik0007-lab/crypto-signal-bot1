@@ -97,7 +97,7 @@ def apply(g):
         risk = abs(entry - stop)
         gross = -1.0 if hit_sl else abs(take - entry) / risk   # обе в свече: стоп
         r = round(gross - FEE * entry / risk, 2)
-        return ("LOSS" if hit_sl else "WIN"), r
+        return ("LOSS" if hit_sl else "WIN"), r, (stop if hit_sl else take)
 
     def run_backtest(k, **_):
         trades, i = [], 400
@@ -112,8 +112,19 @@ def apply(g):
                     break
             else:
                 break                              # незакрытую сделку не считаем
-            trades.append({"dir": sig["direction"], "r": res[1], "regime": sig["regime"],
-                           "entry_time": k[i+1]["t"], "exit_time": k[j]["t"]})
+            trades.append({
+                "dir": sig["direction"],
+                "r": res[1],
+                "regime": sig["regime"],
+                "entry_price": sig["entry_price"],
+                "stop_loss": sig["sl_price"],
+                "take_profit": sig["tp_price"],
+                "entry_reason": sig["reason"],
+                "exit_reason": "STOP_LOSS" if res[0] == "LOSS" else "TAKE_PROFIT",
+                "exit_price": res[2],
+                "entry_time": k[i+1]["t"],
+                "exit_time": k[j]["t"],
+            })
             i = j + COOLDOWN
         return trades
 
@@ -191,7 +202,11 @@ def apply(g):
                 when = datetime.datetime.fromtimestamp((c["t"] + M15) / 1000, datetime.timezone.utc)
                 async with pool.acquire() as conn:
                     await conn.execute("""UPDATE signals SET status = $1, result_r = $2,
-                        closed_at = $3 WHERE id = $4 AND status = 'ACTIVE'""", res[0], res[1], when, row["id"])
+                        closed_at = $3, exit_reason = $4, exit_price = $5
+                        WHERE id = $6 AND status = 'ACTIVE'""",
+                        res[0], res[1], when,
+                        "STOP_LOSS" if res[0] == "LOSS" else "TAKE_PROFIT",
+                        res[2], row["id"])
                 break
 
     async def market_loop():
