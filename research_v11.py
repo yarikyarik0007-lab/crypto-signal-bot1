@@ -182,7 +182,7 @@ def _utc(ts_ms: int | None) -> str | None:
     return dt.datetime.fromtimestamp(ts_ms / 1000, tz=dt.timezone.utc).isoformat()
 
 
-async def collect_data(coins: list[str], target: int = 5000) -> dict[str, list[dict]]:
+async def collect_data(coins: list[str], target: int = 10000) -> dict[str, list[dict]]:
     import bot
     import strategy
 
@@ -210,7 +210,7 @@ async def collect_data(coins: list[str], target: int = 5000) -> dict[str, list[d
     return result
 
 
-async def build_report(coins: list[str], target: int = 5000) -> dict:
+async def build_report(coins: list[str], target: int = 10000) -> dict:
     import bot
 
     data = await collect_data(coins, target)
@@ -307,7 +307,7 @@ def render_markdown(report: dict) -> str:
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--coins", nargs="*", default=["BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "AVAX", "LINK", "SUI", "ZEC"])
-    parser.add_argument("--candles", type=int, default=5000)
+    parser.add_argument("--candles", type=int, default=10000)
     parser.add_argument("--output", default="research-results")
     args = parser.parse_args()
 
