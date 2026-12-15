@@ -16,22 +16,27 @@ def apply(g):
             out.setdefault(c["t"] // H1, []).append(c)
         return [v[-1]["c"] for v in out.values() if len(v) == 4]
 
-    def evaluate(k):
-        """k: закрытые 15м свечи, последние 400."""
+    def evaluate(k, diagnostics=None):
+        """k: закрытые 15м свечи, последние 400. Диагностика не меняет торговые условия."""
+        def reject(reason):
+            if diagnostics is not None:
+                diagnostics[reason] = diagnostics.get(reason, 0) + 1
+            return None
+
         s, prev = k[-1], k[-61:-3]
         avg = sum(c["v"] for c in k[-21:-1]) / 20
         if not avg or s["v"] < avg * 1.2:
-            return None
+            return reject("volume_below_1.2x")
         h1 = hours(k)
         if len(h1) < 50:
-            return None
+            return reject("not_enough_h1_candles")
         f, sl_ = ema(h1, 20), ema(h1, 50)
         if f > sl_ and h1[-1] > sl_ and s["c"] > s["o"]:
             d = 1
         elif f < sl_ and h1[-1] < sl_ and s["c"] < s["o"]:
             d = -1
         else:
-            return None
+            return reject("h1_trend_or_candle_direction")
         hi = max(range(len(prev)), key=lambda i: prev[i]["h"])
         lo = min(range(len(prev)), key=lambda i: prev[i]["l"])
         top, bot = prev[hi]["h"], prev[lo]["l"]
@@ -47,7 +52,7 @@ def apply(g):
         hit = [x for x in levels if (touch - x) * d <= x * 0.002 and (s["c"] - x) * d > 0
                and abs(touch - x) <= x * 0.004]
         if not hit:
-            return None
+            return reject("no_level_retest")
         level = min(hit, key=lambda x: abs(touch - x))
         closes = [c["c"] for c in k[-200:]]
         r = rsi_(closes)
@@ -63,11 +68,20 @@ def apply(g):
               (m["hist"] - mp["hist"]) * d > 0,
               abs(poc - level) <= level * 0.005]
         if sum(ok) < 2:
-            return None
+            if diagnostics is not None:
+                diagnostics["filters_rsi_macd_poc"] = diagnostics.get("filters_rsi_macd_poc", 0) + 1
+                diagnostics["filter_pass_rsi"] = diagnostics.get("filter_pass_rsi", 0) + int(ok[0])
+                diagnostics["filter_pass_macd"] = diagnostics.get("filter_pass_macd", 0) + int(ok[1])
+                diagnostics["filter_pass_poc"] = diagnostics.get("filter_pass_poc", 0) + int(ok[2])
+            return reject("fewer_than_2_of_3_confirmations")
+        if diagnostics is not None:
+            diagnostics["filter_pass_rsi"] = diagnostics.get("filter_pass_rsi", 0) + int(ok[0])
+            diagnostics["filter_pass_macd"] = diagnostics.get("filter_pass_macd", 0) + int(ok[1])
+            diagnostics["filter_pass_poc"] = diagnostics.get("filter_pass_poc", 0) + int(ok[2])
         price, atr = s["c"], atr_(k[-100:])
         dist = max(1.2 * atr, (price - touch) * d + 0.2 * atr)
         if not 0.003 <= dist / price <= 0.03:
-            return None
+            return reject("stop_distance_outside_0.3_3pct")
         names = [n for n, v in zip(("RSI", "MACD", "объём у уровня"), ok) if v]
         return {"direction": "LONG" if d == 1 else "SHORT", "entry_price": price,
                 "sl_price": price - d * dist, "tp_price": price + d * dist * 2, "rr": 2.0,
@@ -124,7 +138,15 @@ def apply(g):
                 if seen.get(coin) == last_open or time.time() * 1000 - last_open - M15 > 180_000:
                     continue                       # уже проверено или поздно входить
                 k = await closed(coin, 450)
-                if len(k) < 400 or k[-1]["t"] != last_open:
+                if len(k) < 400:
+                    if seen.get(coin) != last_open:
+                        logging.info("Scalp diagnostic: coin=%s candle=%s result=insufficient_closed_candles count=%s", coin, last_open, len(k))
+                        seen[coin] = last_open
+                    continue
+                if k[-1]["t"] != last_open:
+                    if seen.get(coin) != last_open:
+                        logging.info("Scalp diagnostic: coin=%s candle=%s result=latest_closed_candle_mismatch latest=%s", coin, last_open, k[-1]["t"])
+                        seen[coin] = last_open
                     continue
                 seen[coin] = last_open
                 async with pool.acquire() as conn:
@@ -135,8 +157,12 @@ def apply(g):
                         WHERE source = 'live' AND status = 'ACTIVE'
                         AND strategy_version = $1""", g["STRATEGY_VERSION"])
                 if day - opened <= DAY_STOP_R:     # открытые считаем как возможный стоп
+                    logging.info("Scalp diagnostic: coin=%s candle=%s result=daily_risk_guard day_r=%.2f active=%s", coin, last_open, float(day), int(opened))
                     continue
-                sig = await asyncio.to_thread(evaluate, k[-400:])
+                diagnostics = {}
+                sig = await asyncio.to_thread(evaluate, k[-400:], diagnostics)
+                logging.info("Scalp diagnostic: coin=%s candle=%s result=%s details=%s",
+                             coin, last_open, "SIGNAL_FOUND" if sig else "FILTERED", diagnostics)
                 if sig:
                     sig["coin"] = coin
                     await g["save_live_signal"](sig)
