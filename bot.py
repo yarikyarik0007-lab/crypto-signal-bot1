@@ -85,17 +85,21 @@ def _parse_klines(payload: dict) -> list[dict]:
     for item in data:
         try:
             if isinstance(item, dict):
+                raw_t = item.get("time", item.get("timestamp", item.get("t")))
                 o = float(item.get("open"))
                 h = float(item.get("high"))
                 l = float(item.get("low"))
                 c = float(item.get("close"))
                 v = float(item.get("volume", 0) or 0)
             elif isinstance(item, (list, tuple)) and len(item) >= 6:
+                raw_t = item[0]
                 o, h, l, c, v = (float(item[1]), float(item[2]),
                                  float(item[3]), float(item[4]), float(item[5]))
             else:
                 continue
-            candles.append({"o": o, "h": h, "l": l, "c": c, "v": v})
+            if raw_t is None:
+                continue
+            candles.append({"t": int(float(raw_t)), "o": o, "h": h, "l": l, "c": c, "v": v})
         except (TypeError, ValueError):
             continue
     return candles
