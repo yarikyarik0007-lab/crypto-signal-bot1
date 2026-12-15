@@ -223,11 +223,41 @@ def apply(g):
                 f"В плюс: {st['win_rate']}%\nСредний результат: {st['avg_r']:+.2f}R\n"
                 f"Всего: {st['total_r']:+.2f}R\nСерия убытков: {st['max_loss_streak']}")
 
+    def report_all(per, st, *args):
+        if not st:
+            return "🧪 <b>Бэктест по всем монетам</b>\\nСделок не было."
+        lines = [
+            "🧪 <b>Бэктест по всем 11 монетам</b>",
+            "Стратегия: scalp 15m + тренд H1 · комиссия учтена",
+            "",
+            f"Всего сделок: <b>{st['count']}</b>",
+            f"Win Rate: <b>{st['win_rate']}%</b>",
+            f"Profit Factor: <b>{st['profit_factor'] if st['profit_factor'] is not None else '∞'}</b>",
+            f"Средний результат: <b>{st['avg_r']:+.2f}R</b>",
+            f"Итого: <b>{st['total_r']:+.2f}R</b>",
+            f"LONG: {st['long_count']} · SHORT: {st['short_count']}",
+            "",
+            "📋 <b>По монетам</b>",
+        ]
+        for row in per:
+            coin_stats = row.get("stats")
+            if not coin_stats:
+                lines.append(f"{row['coin']}: нет сделок / недостаточно истории")
+                continue
+            lines.append(
+                f"{row['coin']}: {coin_stats['count']} сделок · "
+                f"WR {coin_stats['win_rate']}% · PF "
+                f"{coin_stats['profit_factor'] if coin_stats['profit_factor'] is not None else '∞'} · "
+                f"{coin_stats['total_r']:+.2f}R"
+            )
+        lines += ["", "⚠️ Исторический тест не гарантирует будущую доходность."]
+        return "\\n".join(lines)
+
     g.update(STRATEGY_VERSION="v1.0-scalp15m", fetch_historical_klines=fetch,
              run_backtest=run_backtest, run_backtest_baseline=lambda *a, **kw: [],
              market_data_loop=market_loop,
              render_backtest=lambda coin, n, st: report(f"Бэктест · {coin}", st),
-             render_backtest_all=lambda per, st, *a: report("Бэктест по всем монетам", st))
+             render_backtest_all=report_all)
 
     # исправления старого бота без правки bot.py
     parse, notify, recent = g["_parse_klines"], g["notify_channel"], g["get_recent_signals"]
