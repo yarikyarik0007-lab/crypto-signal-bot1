@@ -169,7 +169,7 @@ def apply(g):
                 break
 
     async def market_loop():
-        refreshed = checked = 0
+        refreshed = checked = last_heartbeat = 0
         while True:
             try:
                 await check_live_signals()
@@ -179,6 +179,12 @@ def apply(g):
                 if time.time() - checked > 120:
                     checked = time.time()
                     await check_outcomes()
+                if time.time() - last_heartbeat > 300:
+                    last_heartbeat = time.time()
+                    logging.info(
+                        "Scalp market loop active: strategy=%s, coins=%s",
+                        g["STRATEGY_VERSION"], len(g["COINS"])
+                    )
             except Exception:
                 logging.exception("scalp loop failed")
             await asyncio.sleep(20)
