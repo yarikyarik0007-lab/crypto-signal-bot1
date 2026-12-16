@@ -370,7 +370,8 @@ def apply(g):
             try:
                 async with g["_DB_POOL"].acquire() as conn:
                     rows = await conn.fetch("""
-                        SELECT CASE
+                    SELECT source,
+                        CASE
                             WHEN score BETWEEN 70 AND 79 THEN '70–79'
                             WHEN score BETWEEN 80 AND 89 THEN '80–89'
                             WHEN score BETWEEN 90 AND 100 THEN '90–100'
@@ -380,26 +381,34 @@ def apply(g):
                         AVG(result_r) AS avg_r,
                         COALESCE(SUM(result_r) FILTER (WHERE result_r > 0), 0) AS gross_win,
                         ABS(COALESCE(SUM(result_r) FILTER (WHERE result_r < 0), 0)) AS gross_loss
-                        FROM signals
-                        WHERE source = 'live' AND status IN ('WIN', 'LOSS')
-                          AND result_r IS NOT NULL AND score BETWEEN 70 AND 100
-                        GROUP BY 1 ORDER BY 1
-                    """)
-                lines = ["", "📊 <b>Результаты по баллам (live)</b>"]
-                found = {row["bucket"]: row for row in rows}
-                for bucket in ("70–79", "80–89", "90–100"):
-                    row = found.get(bucket)
-                    if not row:
-                        lines.append(f"{bucket}: пока нет сделок")
-                        continue
-                    count = int(row["trades"] or 0)
-                    wins = int(row["wins"] or 0)
-                    pf = float(row["gross_win"] or 0) / float(row["gross_loss"]) if float(row["gross_loss"] or 0) > 0 else None
-                    lines.append(
-                        f"{bucket}: {count} сделок · WR {wins / count * 100:.1f}% · "
-                        f"avg {float(row['avg_r'] or 0):+.2f}R · PF {pf:.2f}" if pf is not None
-                        else f"{bucket}: {count} сделок · WR {wins / count * 100:.1f}% · avg {float(row['avg_r'] or 0):+.2f}R · PF н/д"
-                    )
+                    FROM signals
+                    WHERE source IN ('live', 'backtest')
+                      AND strategy_version = $1
+                      AND ((source = 'live' AND status IN ('WIN', 'LOSS'))
+                           OR (source = 'backtest' AND status = 'CLOSED'))
+                      AND result_r IS NOT NULL AND score BETWEEN 70 AND 100
+                    GROUP BY source, 2
+                    ORDER BY source, MIN(score)
+                """, g["STRATEGY_VERSION"])
+                lines = ["", "📊 <b>Результаты по баллам</b>"]
+                found = {(row["source"], row["bucket"]): row for row in rows}
+                for source, source_title in (("backtest", "🧪 Бэктест"), ("live", "📡 Live")):
+                    lines.append(f"<b>{source_title}</b>")
+                    for bucket in ("70–79", "80–89", "90–100"):
+                        row = found.get((source, bucket))
+                        if not row:
+                            lines.append(f"{bucket}: пока нет сделок")
+                            continue
+                        count = int(row["trades"] or 0)
+                        wins = int(row["wins"] or 0)
+                        pf = (float(row["gross_win"] or 0) / float(row["gross_loss"])
+                              if float(row["gross_loss"] or 0) > 0 else None)
+                        wr = wins / count * 100 if count else 0.0
+                        pf_text = f"{pf:.2f}" if pf is not None else "н/д"
+                        lines.append(
+                            f"{bucket}: {count} сделок · WR {wr:.1f}% · "
+                            f"avg {float(row['avg_r'] or 0):+.2f}R · PF {pf_text}"
+                        )
                 return (base + "\n" + "\n".join(lines))[:4000]
             except Exception:
                 g["logging"].exception("Score statistics query failed")
