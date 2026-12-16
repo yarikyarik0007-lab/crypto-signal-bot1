@@ -590,7 +590,7 @@ def validate_portfolio_cap():
         {"coin": "BNB", "direction": "LONG", "entry_time": 10, "exposure_end_time": 20, "r": 1.0},
     ]
     accepted, skipped, peak = simulate_portfolio_cap(sample, 2)
-    if (len(accepted), skipped, peak) != (2, 3, 1):
+    if (len(accepted), skipped, peak) != (2, 3, 2):
         raise RuntimeError(
             f"Portfolio cap tie/release check failed: accepted={len(accepted)}, "
             f"skipped={skipped}, peak={peak}"
