@@ -1,6 +1,6 @@
 import math
 
-from scoring import SCORE_WEIGHTS, daily_risk_snapshot, score_coin
+from scoring import SCORE_WEIGHTS, daily_risk_snapshot, score_at_index, score_coin
 
 
 def make_candles(count=400, trend=True):
@@ -49,14 +49,26 @@ def test_score_is_bounded_and_contains_all_conditions():
     assert all(0 <= item["points"] <= 25 for item in result["items"])
 
 
-def test_future_suffix_does_not_change_prefix_evaluation():
-    candles = make_candles(401)
-    prefix_result = score_coin(candles[:400])
-    # Изменяем только будущую свечу: расчёт по закрытому префиксу неизменен.
-    candles[400]["c"] = 1_000_000.0
-    candles[400]["h"] = 1_000_001.0
-    candles[400]["l"] = 999_999.0
-    assert score_coin(candles[:400]) == prefix_result
+def test_future_suffix_does_not_change_historical_score():
+    candles = make_candles(420)
+    cutoff = 399
+    expected = score_at_index(candles, cutoff)
+    # Изменяем все свечи после точки оценки: исторический балл обязан совпасть.
+    for candle in candles[cutoff + 1:]:
+        candle["o"] = 1_000_000.0
+        candle["h"] = 1_000_001.0
+        candle["l"] = 999_999.0
+        candle["c"] = 1_000_000.5
+        candle["v"] = 1_000_000.0
+    assert score_at_index(candles, cutoff) == expected
+
+
+def test_score_at_index_uses_only_available_prefix():
+    candles = make_candles(420)
+    result = score_at_index(candles, 399)
+    assert result == score_coin(candles[:400])
+    assert score_at_index(candles, -1)["status"] == "NONE"
+    assert score_at_index(candles, len(candles))["status"] == "NONE"
 
 
 def test_malformed_candle_data_fails_closed():
