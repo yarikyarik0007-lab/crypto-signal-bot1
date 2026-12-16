@@ -360,66 +360,7 @@ def apply(g):
             ])
         g["render_legend"] = render_legend
 
-    # PostgreSQL migration and score persistence are lazy and non-blocking for bot startup.
-    original_save = g.get("save_live_signal")
-    if original_save:
-        async def save_with_score(sig, source="live"):
-            signal_id = await original_save(sig, source=source)
-            if signal_id > 0 and source == "live" and g.get("_DB_POOL") is not None:
-                try:
-                    score_value = max(0, min(100, int(sig.get("score", 0))))
-                    async with g["_DB_POOL"].acquire() as conn:
-                        async with conn.transaction():
-                            await conn.execute("UPDATE signals SET score = $1 WHERE id = $2", score_value, signal_id)
-                            await conn.execute(
-                                """UPDATE outbox
-                                   SET payload = payload || jsonb_build_object('score', $1::int)
-                                   WHERE signal_id = $2 AND kind = 'telegram_channel' AND status = 'PENDING'""",
-                                score_value, signal_id,
-                            )
-                except Exception:
-                    g["logging"].exception("Could not persist signal score: id=%s", signal_id)
-            return signal_id
-        g["save_live_signal"] = save_with_score
-
-    if g.get("Bot") and g.get("SIGNAL_CHANNEL_ID"):
-        async def notify_with_score(sig):
-            if not g.get("BOT_TOKEN"):
-                g["logging"].error("notify_with_score skipped: BOT_TOKEN is empty")
-                return False
-            try:
-                coin = str(sig.get("coin", "UNKNOWN"))
-                direction = str(sig.get("direction", "")).upper()
-                entry = float(sig.get("entry_price"))
-                stop = float(sig.get("sl_price", sig.get("stop_loss")))
-                take = float(sig.get("tp_price", sig.get("take_profit")))
-                rr = float(sig.get("rr", 0))
-                score_value = max(0, min(100, int(sig.get("score", 0))))
-                regime = str(sig.get("regime", "UNKNOWN"))
-                test_prefix = "🧪 <b>ТЕСТОВЫЙ СИГНАЛ (не торговать)</b>\\n\\n" if sig.get("reason") == "TESTSIGNAL" else ""
-                text = test_prefix + (
-                    f"📣 <b>CRYPTO SIGNAL · {coin}</b>\\n\\n"
-                    f"Направление: <b>{direction}</b>\\n"
-                    f"Балл условий: <b>{score_value}/100</b>\\n"
-                    f"Entry: <code>{entry:.8g}</code>\\n"
-                    f"SL: <code>{stop:.8g}</code>\\n"
-                    f"TP: <code>{take:.8g}</code>\\n"
-                    f"RR: <b>1:{rr:.2f}</b>\\n"
-                    f"Режим: <b>{regime}</b>\\n"
-                    "<i>Балл — совпадение условий, не вероятность прибыли.</i>"
-                )
-                bot = g["Bot"](token=g["BOT_TOKEN"],
-                    default=g["DefaultBotProperties"](parse_mode=g["ParseMode"].HTML))
-                try:
-                    await bot.send_message(chat_id=g["SIGNAL_CHANNEL_ID"], text=text[:4000])
-                finally:
-                    await bot.session.close()
-                return True
-            except Exception:
-                g["logging"].exception("notify_with_score failed")
-                return False
-        g["notify_channel"] = notify_with_score
-
+    # Signal score is written atomically by bot.save_live_signal and migrated at DB startup.
     original_stats = g.get("render_stats")
     if original_stats:
         async def stats_with_score():
