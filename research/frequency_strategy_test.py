@@ -532,6 +532,77 @@ def run_window(candles, cfg, regimes=None, htf_regimes=None, start_idx=0, end_id
     return trades
 
 
+def simulate_portfolio_cap(trades, max_positions):
+    """Apply a true event-ordered portfolio slot cap to independent coin trade streams.
+
+    All signals sharing an entry timestamp are treated as one group. If the entire
+    group does not fit, every signal in that group is skipped. This avoids arbitrary
+    coin-name or direction priority when simultaneous signals compete for capacity.
+    A position is released at its conservative exposure_end_time; intrabar exits are
+    already extended to the end of their exit candle by run_window().
+    """
+    max_positions = int(max_positions)
+    if max_positions < 1:
+        raise ValueError("max_positions must be at least one")
+
+    groups = {}
+    for trade in trades:
+        start = trade.get("entry_time")
+        if start is None:
+            continue
+        start = int(start)
+        end = trade.get("exposure_end_time", trade.get("exit_time", start))
+        if end is None:
+            end = start
+        end = int(end)
+        if end < start:
+            continue
+        groups.setdefault(start, []).append((trade, end))
+
+    active = []
+    accepted = []
+    skipped = 0
+    peak_open = 0
+    for timestamp in sorted(groups):
+        # An exit at this timestamp is effective at the open; intrabar exits have
+        # a later exposure_end_time (the following candle open).
+        active = [position for position in active if position["end"] > timestamp]
+        group = groups[timestamp]
+        available = max_positions - len(active)
+        if len(group) > available:
+            skipped += len(group)
+            continue
+        for trade, end in group:
+            accepted.append(trade)
+            active.append({"end": end})
+        peak_open = max(peak_open, len(active))
+
+    return accepted, skipped, peak_open
+
+
+def validate_portfolio_cap():
+    """Deterministic tests for simultaneous entries, release times and hard caps."""
+    sample = [
+        {"coin": "BTC", "direction": "LONG", "entry_time": 0, "exposure_end_time": 10, "r": 1.0},
+        {"coin": "ETH", "direction": "SHORT", "entry_time": 0, "exposure_end_time": 10, "r": -1.0},
+        {"coin": "SOL", "direction": "LONG", "entry_time": 0, "exposure_end_time": 10, "r": 1.0},
+        {"coin": "XRP", "direction": "SHORT", "entry_time": 5, "exposure_end_time": 15, "r": -1.0},
+        {"coin": "BNB", "direction": "LONG", "entry_time": 10, "exposure_end_time": 20, "r": 1.0},
+    ]
+    accepted, skipped, peak = simulate_portfolio_cap(sample, 2)
+    if (len(accepted), skipped, peak) != (2, 3, 2):
+        raise RuntimeError(
+            f"Portfolio cap tie/release check failed: accepted={len(accepted)}, "
+            f"skipped={skipped}, peak={peak}"
+        )
+    accepted, skipped, peak = simulate_portfolio_cap(sample, 3)
+    if (len(accepted), skipped, peak) != (4, 1, 3):
+        raise RuntimeError(
+            f"Portfolio cap hard-limit check failed: accepted={len(accepted)}, "
+            f"skipped={skipped}, peak={peak}"
+        )
+
+
 def concurrent_exposure_metrics(trades, days):
     """Conservative portfolio overlap diagnostics using entry-to-exposure-end intervals.
 
@@ -1300,6 +1371,7 @@ def validated_fast_regimes(candles):
 
 async def main():
     validate_concurrency_metrics()
+    validate_portfolio_cap()
     validate_execution_diagnostics()
     validate_gap_execution_comparison()
     validate_nested_selection_rules()
@@ -1515,12 +1587,16 @@ async def main():
 
     summaries = []
     cost_stress = []
+    portfolio_risk_caps = []
     for cfg in CONFIGS:
         for period in ("train", "holdout"):
             rows = [r for r in all_rows if r["config"] == cfg["name"] and r["period"] == period]
             trades = []
             for coin in COINS:
-                trades.extend(trades_cache.get((cfg["name"], coin, period), []))
+                trades.extend(
+                    {**trade, "coin": coin}
+                    for trade in trades_cache.get((cfg["name"], coin, period), [])
+                )
             _, evaluation_start, common_end = interval_bounds[cfg["interval"]]
             split_time = int(evaluation_start + (common_end - evaluation_start) * TRAIN_FRACTION)
             days = (
@@ -1532,6 +1608,26 @@ async def main():
                        **metrics(trades, days),
                        **execution_diagnostics(trades)}
             summaries.append(summary)
+
+            # True portfolio slot-cap simulation. This skips entries at the time
+            # they would have been opened, rather than merely reporting overlap.
+            for max_positions in (1, 2, 3, 5):
+                accepted, skipped, peak_open = simulate_portfolio_cap(trades, max_positions)
+                cap_base = metrics(accepted, days)
+                cap_row = {
+                    "config": cfg["name"], "period": period,
+                    "max_open_positions": max_positions,
+                    "accepted_trade_count": len(accepted),
+                    "skipped_signal_count": skipped,
+                    "simulated_peak_open_positions": peak_open,
+                    **cap_base,
+                }
+                for extra_cost_r in (0.15, 0.20):
+                    stressed = metrics(accepted, days, extra_cost_r=extra_cost_r)
+                    suffix = f"{extra_cost_r:.2f}R"
+                    cap_row[f"net_R_after_extra_{suffix}"] = stressed["net_R"]
+                    cap_row[f"PF_after_extra_{suffix}"] = stressed["profit_factor"]
+                portfolio_risk_caps.append(cap_row)
             base_stats = summary
             previous_stats = base_stats
             for extra_cost_r in (0.05, 0.10, 0.15, 0.20, 0.25):
@@ -2324,6 +2420,13 @@ async def main():
         writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()
         writer.writerows(all_rows)
+    with (OUT / "portfolio_risk_caps.csv").open("w", newline="") as f:
+        fields = list(portfolio_risk_caps[0].keys()) if portfolio_risk_caps else [
+            "config", "period", "max_open_positions", "accepted_trade_count", "skipped_signal_count"
+        ]
+        writer = csv.DictWriter(f, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(portfolio_risk_caps)
     calendar_windows = {}
     for interval, (common_start, evaluation_start, common_end) in interval_bounds.items():
         split_time = int(evaluation_start + (common_end - evaluation_start) * TRAIN_FRACTION)
@@ -2348,6 +2451,15 @@ async def main():
         },
         "configs": CONFIGS, "calendar_windows": calendar_windows,
         "summary": summaries, "cost_stress": cost_stress,
+        "portfolio_risk_caps": portfolio_risk_caps,
+        "portfolio_risk_cap_method": {
+            "caps_tested": [1, 2, 3, 5],
+            "entry_order": "chronological entry timestamps; simultaneous entries are accepted only if the entire group fits, otherwise the entire tied group is skipped",
+            "position_release": "at conservative exposure_end_time; intrabar stop/target exits remain open through the exit candle close",
+            "risk_unit": "one R per open position; the cap is a maximum simultaneous open-risk-unit count",
+            "cost_stress_R_per_trade": [0.15, 0.20],
+            "note": "This is a research simulation only; it does not change production position sizing or signal generation.",
+        },
         "walk_forward": walk_forward, "nested_walk_forward": nested_walk_forward,
         "walk_forward_dense": walk_forward_dense,
         "rolling_walk_forward": rolling_walk_forward,
