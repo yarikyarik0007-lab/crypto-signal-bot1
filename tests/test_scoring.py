@@ -1,6 +1,6 @@
 import math
 
-from scoring import SCORE_WEIGHTS, score_coin
+from scoring import SCORE_WEIGHTS, daily_risk_snapshot, score_coin
 
 
 def make_candles(count=400, trend=True):
@@ -65,3 +65,24 @@ def test_malformed_candle_data_fails_closed():
     result = score_coin(candles)
     assert result["score"] == 0
     assert result["status"] == "NONE"
+
+
+
+def test_daily_risk_guard_locks_at_daily_loss_limit():
+    assert daily_risk_snapshot(-3.57, 0)["locked"] is True
+    assert daily_risk_snapshot(-2.0, 1)["locked"] is True
+    assert daily_risk_snapshot(-2.99, 0)["locked"] is False
+
+
+def test_daily_risk_guard_fails_closed_on_missing_or_invalid_data():
+    assert daily_risk_snapshot(None, 0)["locked"] is True
+    assert daily_risk_snapshot(float("nan"), 0)["locked"] is True
+    assert daily_risk_snapshot(-1.0, None)["locked"] is True
+
+
+def test_daily_risk_guard_reports_adjusted_exposure():
+    state = daily_risk_snapshot(-1.25, 1)
+    assert state["day_r"] == -1.25
+    assert state["active_count"] == 1
+    assert state["risk_adjusted_r"] == -2.25
+    assert state["locked"] is False
