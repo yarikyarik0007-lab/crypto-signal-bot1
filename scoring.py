@@ -273,8 +273,9 @@ def apply(g):
                     if state.get("status", "NONE") not in statuses:
                         continue
                     emoji = g["STATUS_EMOJI"].get(state.get("status"), "⚪")
-                    score_value = int(state.get("score") or 0)
-                    coins.append(f"{emoji} {coin} {score_value}")
+                    score_value = state.get("score")
+                    score_label = str(int(score_value)) if score_value is not None else "—"
+                    coins.append(f"{emoji} {coin} {score_label}")
                 lines.append(" · ".join(coins) if coins else "—")
                 lines.append("")
             lines.extend(["Выберите монету 👇", "Расшифровка цветов — в «Памятке»."])
@@ -289,9 +290,10 @@ def apply(g):
                 state = states.get(coin, {})
                 status = state.get("status", "NONE")
                 emoji = g["STATUS_EMOJI"].get(status, "⚪")
-                score_value = int(state.get("score") or 0)
+                score_value = state.get("score")
+                score_label = str(int(score_value)) if score_value is not None else "—"
                 style = g.get("STATUS_BUTTON_STYLE", {}).get(status)
-                builder.button(text=f"{emoji} {coin} {score_value}", callback_data=f"coin:{coin}", style=style)
+                builder.button(text=f"{emoji} {coin} {score_label}", callback_data=f"coin:{coin}", style=style)
             builder.adjust(3)
             builder.row(
                 g["InlineKeyboardButton"](text="🔄 Обновить", callback_data="refresh", style="primary"),
@@ -310,11 +312,12 @@ def apply(g):
         def render_card(state):
             status = state.get("status", "NONE")
             emoji = g["STATUS_EMOJI"].get(status, "⚪")
-            score_value = int(state.get("score") or 0)
+            score_value = state.get("score")
+            score_label = f"{int(score_value)}/100" if score_value is not None else "ожидает расчёта"
             direction = state.get("direction") or "не определено"
             lines = [
                 f"🪙 <b>{state.get('coin', '?')}</b> · {emoji} <b>{status}</b>",
-                f"Оценка условий: <b>{score_value}/100</b>",
+                f"Оценка условий: <b>{score_label}</b>",
                 f"Направление: <b>{direction}</b>",
                 "",
             ]
