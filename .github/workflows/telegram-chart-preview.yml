@@ -28,4 +28,4 @@ jobs:
       - name: Compile bot and chart modules
         run: python -m compileall -q bot.py strategy.py charting.py
       - name: Test chart renderer
-        run: pytest -q tests/test_signal_chart.py
+        run: PYTHONPATH=. pytest -q tests/test_signal_chart.py
