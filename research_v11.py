@@ -31,6 +31,18 @@ DIRECTIONAL_CANDIDATES = {
     "candidate_zec_short_eth_long": {"ZEC": "SHORT", "ETH": "LONG"},
 }
 
+FILTERED_CANDIDATES = {
+    "candidate_zec_xrp_adx20_vwap": {
+        "ZEC": {"confirmation_mode": "vwap", "min_adx": 20.0},
+        "XRP": {"confirmation_mode": "vwap", "min_adx": 20.0},
+    },
+    "candidate_zec_xrp_doge_mixed": {
+        "ZEC": {"confirmation_mode": "vwap", "min_adx": 20.0},
+        "XRP": {"confirmation_mode": "vwap", "min_adx": 20.0},
+        "DOGE": {"confirmation_mode": "poc", "min_adx": 20.0},
+    },
+}
+
 
 def _adverse_entry(open_price: float, direction: str) -> float:
     sign = 1 if direction == "LONG" else -1
@@ -263,10 +275,12 @@ async def build_report(coins: list[str], target: int = 10000) -> dict:
         "coins": {},
         "variants": {},
         "directional_candidates": {},
+        "filtered_candidates": {},
     }
 
     all_trades = {name: {"IS": [], "OOS": []} for name in VARIANTS}
     candidate_trades = {name: {"IS": [], "OOS": []} for name in DIRECTIONAL_CANDIDATES}
+    filtered_trades = {name: {"IS": [], "OOS": []} for name in FILTERED_CANDIDATES}
     for coin, candles in data.items():
         if len(candles) < WARMUP_CANDLES + 100:
             report["coins"][coin] = {"candles": len(candles), "status": "insufficient_history"}
@@ -318,6 +332,27 @@ async def build_report(coins: list[str], target: int = 10000) -> dict:
             candidate_trades[candidate_name]["IS"].extend(candidate_is)
             candidate_trades[candidate_name]["OOS"].extend(candidate_oos)
 
+        # Per-coin filters are exploratory hypotheses, not live configuration.
+        for candidate_name, coin_rules in FILTERED_CANDIDATES.items():
+            candidate_params = coin_rules.get(coin)
+            if candidate_params is None:
+                continue
+            filtered_is = run_variant(
+                candles, bot.evaluate_signal, candidate_params, WARMUP_CANDLES, split,
+                score_fn=score_fn
+            )
+            filtered_oos = run_variant(
+                candles, bot.evaluate_signal, candidate_params, split, end,
+                score_fn=score_fn
+            )
+            report["coins"][coin].setdefault("filtered_candidates", {})[candidate_name] = {
+                "params": candidate_params,
+                "IS": summarize(filtered_is),
+                "OOS": summarize(filtered_oos),
+            }
+            filtered_trades[candidate_name]["IS"].extend(filtered_is)
+            filtered_trades[candidate_name]["OOS"].extend(filtered_oos)
+
     for name, periods in all_trades.items():
         report["variants"][name] = {
             "IS": summarize(periods["IS"]),
@@ -328,6 +363,14 @@ async def build_report(coins: list[str], target: int = 10000) -> dict:
     for name, periods in candidate_trades.items():
         report["directional_candidates"][name] = {
             "allowed": DIRECTIONAL_CANDIDATES[name],
+            "IS": summarize(periods["IS"]),
+            "OOS": summarize(periods["OOS"]),
+            "score_buckets_IS": summarize_score_buckets(periods["IS"]),
+            "score_buckets_OOS": summarize_score_buckets(periods["OOS"]),
+        }
+    for name, periods in filtered_trades.items():
+        report["filtered_candidates"][name] = {
+            "coin_rules": FILTERED_CANDIDATES[name],
             "IS": summarize(periods["IS"]),
             "OOS": summarize(periods["OOS"]),
             "score_buckets_IS": summarize_score_buckets(periods["IS"]),
@@ -385,6 +428,17 @@ def render_markdown(report: dict) -> str:
                 f"| {name} | {bucket} | {stats['trades']} | {stats['win_rate']} | "
                 f"{stats['avg_r']} | {stats['profit_factor']} | {stats['total_r']} |"
             )
+    lines += [
+        "", "## Per-coin filtered research candidates", "",
+        "| Candidate | IS trades | IS avg R | IS PF | OOS trades | OOS avg R | OOS PF |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for name, candidate in report.get("filtered_candidates", {}).items():
+        lines.append(
+            f"| {name} | {candidate['IS']['trades']} | {candidate['IS']['avg_r']} | "
+            f"{candidate['IS']['profit_factor']} | {candidate['OOS']['trades']} | "
+            f"{candidate['OOS']['avg_r']} | {candidate['OOS']['profit_factor']} |"
+        )
     lines += ["", "## Per-coin results", ""]
     for coin, data in report["coins"].items():
         lines.append(f"### {coin} ({data['candles']} candles)")
@@ -402,7 +456,7 @@ def render_markdown(report: dict) -> str:
         "- Prefer a variant only if OOS expectancy is positive after fees and slippage, with a meaningful trade count.",
         "- A small or empty OOS sample is inconclusive, not a pass.",
         "- Do not select the best variant by IS performance alone.",
-        "- Directional candidates were proposed after reviewing prior results; their OOS segment is exploratory and not a fully independent holdout.",
+        "- Directional and per-coin filtered candidates were proposed after reviewing prior results; their OOS segment is exploratory and not a fully independent holdout.",
         "- Scores are calculated from the same closed-candle prefix available at signal time; they are alignment points, not win probabilities.",
         "- This report does not simulate portfolio-level concurrent positions or funding payments.",
         "- Verify the actual BingX fee tier before treating these cost assumptions as final.",
