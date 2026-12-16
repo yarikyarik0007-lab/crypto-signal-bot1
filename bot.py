@@ -2856,6 +2856,7 @@ async def save_backtest_signals(
             strategy_version,
             trade.get("regime"),
             "backtest",
+            int(trade["score"]) if trade.get("score") is not None else None,
             entry_dt,
             exit_dt,
         ))
@@ -2881,9 +2882,9 @@ async def save_backtest_signals(
                     INSERT INTO signals
                         (coin, direction, entry_price, stop_loss, take_profit,
                          result_r, status, entry_reason, exit_reason, exit_price,
-                         strategy_version, regime, source, created_at, closed_at)
+                         strategy_version, regime, source, score, created_at, closed_at)
                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-                            $11, $12, $13, $14, $15)
+                            $11, $12, $13, $14, $15, $16)
                     """,
                     rows,
                 )
