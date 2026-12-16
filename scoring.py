@@ -86,6 +86,14 @@ def _empty_items():
     ]
 
 
+def score_at_index(candles, end_index, *, window=400, **kwargs):
+    """Causal score for one historical candle; candles after end_index are never read."""
+    if not isinstance(end_index, int) or end_index < 0 or end_index >= len(candles):
+        return score_coin([], **kwargs)
+    start = max(0, end_index - window + 1)
+    return score_coin(candles[start:end_index + 1], **kwargs)
+
+
 def score_coin(k15, *, ema_last=None, rsi_fn=None, macd_fn=None, atr_fn=None):
     """Оценивает только переданные закрытые свечи; будущие данные не запрашивает."""
     items = _empty_items()
@@ -250,6 +258,9 @@ def apply(g):
         return score_coin(k15, ema_last=ema, rsi_fn=rsi, macd_fn=macd, atr_fn=atr)
 
     g["score_coin"] = scorer
+    g["score_at_index"] = lambda candles, end_index: score_at_index(
+        candles, end_index, ema_last=ema, rsi_fn=rsi, macd_fn=macd, atr_fn=atr
+    )
     g["SCORE_WEIGHTS"] = dict(SCORE_WEIGHTS)
     g["SCORE_THRESHOLDS"] = dict(SCORE_THRESHOLDS)
 
