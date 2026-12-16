@@ -25,6 +25,12 @@ VARIANTS = {
     "v1.1_adx20_vwap": {"confirmation_mode": "vwap", "min_adx": 20.0},
 }
 
+# Exploratory candidates based on earlier diagnostics; research only, not production filters.
+DIRECTIONAL_CANDIDATES = {
+    "candidate_zec_short_only": {"ZEC": "SHORT"},
+    "candidate_zec_short_eth_long": {"ZEC": "SHORT", "ETH": "LONG"},
+}
+
 
 def _adverse_entry(open_price: float, direction: str) -> float:
     sign = 1 if direction == "LONG" else -1
@@ -230,9 +236,11 @@ async def build_report(coins: list[str], target: int = 10000) -> dict:
         },
         "coins": {},
         "variants": {},
+        "directional_candidates": {},
     }
 
     all_trades = {name: {"IS": [], "OOS": []} for name in VARIANTS}
+    candidate_trades = {name: {"IS": [], "OOS": []} for name in DIRECTIONAL_CANDIDATES}
     for coin, candles in data.items():
         if len(candles) < WARMUP_CANDLES + 100:
             report["coins"][coin] = {"candles": len(candles), "status": "insufficient_history"}
@@ -252,8 +260,41 @@ async def build_report(coins: list[str], target: int = 10000) -> dict:
             all_trades[name]["IS"].extend(is_trades)
             all_trades[name]["OOS"].extend(oos_trades)
 
+        # Directional/coin-specific hypotheses are isolated from the baseline variants.
+        for candidate_name, allowed in DIRECTIONAL_CANDIDATES.items():
+            allowed_direction = allowed.get(coin)
+            if allowed_direction is None:
+                continue
+
+            def candidate_evaluator(prefix, **params):
+                signal = bot.evaluate_signal(prefix, **params)
+                if signal and signal.get("direction") != allowed_direction:
+                    return None
+                return signal
+
+            candidate_params = {"confirmation_mode": "poc", "min_adx": None}
+            candidate_is = run_variant(
+                candles, candidate_evaluator, candidate_params, WARMUP_CANDLES, split
+            )
+            candidate_oos = run_variant(
+                candles, candidate_evaluator, candidate_params, split, end
+            )
+            report["coins"][coin].setdefault("directional_candidates", {})[candidate_name] = {
+                "allowed_direction": allowed_direction,
+                "IS": summarize(candidate_is),
+                "OOS": summarize(candidate_oos),
+            }
+            candidate_trades[candidate_name]["IS"].extend(candidate_is)
+            candidate_trades[candidate_name]["OOS"].extend(candidate_oos)
+
     for name, periods in all_trades.items():
         report["variants"][name] = {
+            "IS": summarize(periods["IS"]),
+            "OOS": summarize(periods["OOS"]),
+        }
+    for name, periods in candidate_trades.items():
+        report["directional_candidates"][name] = {
+            "allowed": DIRECTIONAL_CANDIDATES[name],
             "IS": summarize(periods["IS"]),
             "OOS": summarize(periods["OOS"]),
         }
@@ -281,6 +322,17 @@ def render_markdown(report: dict) -> str:
             f"| {name} | {a['trades']} | {a['avg_r']} | {a['profit_factor']} | "
             f"{b['trades']} | {b['avg_r']} | {b['profit_factor']} |"
         )
+    lines += [
+        "", "## Directional research candidates", "",
+        "| Candidate | Allowed directions | IS trades | IS avg R | OOS trades | OOS avg R | OOS PF |",
+        "|---|---|---:|---:|---:|---:|---:|",
+    ]
+    for name, candidate in report.get("directional_candidates", {}).items():
+        lines.append(
+            f"| {name} | {candidate['allowed']} | {candidate['IS']['trades']} | "
+            f"{candidate['IS']['avg_r']} | {candidate['OOS']['trades']} | "
+            f"{candidate['OOS']['avg_r']} | {candidate['OOS']['profit_factor']} |"
+        )
     lines += ["", "## Per-coin results", ""]
     for coin, data in report["coins"].items():
         lines.append(f"### {coin} ({data['candles']} candles)")
@@ -298,6 +350,7 @@ def render_markdown(report: dict) -> str:
         "- Prefer a variant only if OOS expectancy is positive after fees and slippage, with a meaningful trade count.",
         "- A small or empty OOS sample is inconclusive, not a pass.",
         "- Do not select the best variant by IS performance alone.",
+        "- Directional candidates were proposed after reviewing prior results; their OOS segment is exploratory and not a fully independent holdout.",
         "- This report does not simulate portfolio-level concurrent positions or funding payments.",
         "- Verify the actual BingX fee tier before treating these cost assumptions as final.",
     ]
