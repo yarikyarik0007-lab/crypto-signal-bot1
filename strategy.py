@@ -132,7 +132,7 @@ def apply(g):
                     break
             else:
                 break                              # незакрытую сделку не считаем
-            score_value = g["score_coin"](k[i-399:i+1])["score"]
+            score_value = g["score_at_index"](k, i)["score"]
             trades.append({
                 "dir": sig["direction"],
                 "score": score_value,
