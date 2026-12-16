@@ -265,6 +265,16 @@ def apply(g):
             ]
             lines = ["🤖 <b>Crypto Signals</b>",
                      "📊 Балл — совпадение условий, не вероятность прибыли.", ""]
+            risk = g.get("_DAILY_RISK_GUARD_STATE") or {}
+            if risk.get("locked"):
+                if risk.get("day_r") is None:
+                    lines[2:2] = ["⛔ <b>Пауза по риску:</b> не удалось проверить дневной лимит. Новые входы временно остановлены.", ""]
+                else:
+                    lines[2:2] = [
+                        f"⛔ <b>Дневная пауза:</b> {float(risk['day_r']):+.2f}R · "
+                        f"с учётом открытых: {float(risk['risk_adjusted_r']):+.2f}R. Новые входы остановлены до сброса дневного лимита.",
+                        "",
+                    ]
             for title, statuses in groups:
                 lines.append(f"<b>{title}</b>")
                 coins = []
@@ -337,6 +347,9 @@ def apply(g):
             if price is not None:
                 lines.extend(["", f"Цена: <code>{float(price):.8g}</code>"])
             lines.append("")
+            risk = g.get("_DAILY_RISK_GUARD_STATE") or {}
+            if risk.get("locked"):
+                lines.append("⛔ Новые входы остановлены дневным защитным лимитом.")
             lines.append("Балл отражает совпадение технических условий и не является вероятностью прибыли.")
             return "\n".join(lines)[:3900]
         g["render_coin_card"] = render_card
