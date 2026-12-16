@@ -821,6 +821,10 @@ async def save_live_signal(sig: dict, source: str = "live") -> int:
         rr = float(sig.get("rr"))
         regime = str(sig.get("regime", "UNKNOWN"))
         reason = str(sig.get("reason", sig.get("entry_reason", "")))
+        score = sig.get("score")
+        score = int(score) if score is not None else None
+        if score is not None and not 0 <= score <= 100:
+            raise ValueError("score must be between 0 and 100")
         source = str(source).strip().lower()
         if source not in ("live", "test"):
             raise ValueError("source must be live or test")
@@ -857,11 +861,11 @@ async def save_live_signal(sig: dict, source: str = "live") -> int:
                 row = await conn.fetchrow("""
                     INSERT INTO signals
                         (coin, direction, entry_price, stop_loss, take_profit,
-                         status, entry_reason, strategy_version, source, regime)
-                    VALUES ($1, $2, $3, $4, $5, 'ACTIVE', $6, $7, $8, $9)
+                         status, entry_reason, strategy_version, source, regime, score)
+                    VALUES ($1, $2, $3, $4, $5, 'ACTIVE', $6, $7, $8, $9, $10)
                     ON CONFLICT DO NOTHING
                     RETURNING id
-                """, coin, direction, entry, sl, tp, reason, STRATEGY_VERSION, source, regime)
+                """, coin, direction, entry, sl, tp, reason, STRATEGY_VERSION, source, regime, score)
                 if row is None:
                     logging.info("Live signal insert ignored by database constraint for %s", coin)
                     return -1
@@ -875,6 +879,7 @@ async def save_live_signal(sig: dict, source: str = "live") -> int:
                     "rr": rr,
                     "regime": regime,
                     "reason": reason,
+                    "score": score,
                 }
                 await conn.execute("""
                     INSERT INTO outbox (signal_id, kind, payload)
@@ -917,6 +922,10 @@ async def notify_channel(sig: dict) -> bool:
                 "🧪 <b>ТЕСТОВЫЙ СИГНАЛ (не торговать) 🧪</b>\n\n"
                 if sig.get("reason") == "TESTSIGNAL" else ""
             )
+            score_line = (
+                f"Балл условий: <b>{int(sig['score'])}/100</b>\n"
+                if sig.get("score") is not None else ""
+            )
             text = test_prefix + (
                 f"📣 <b>CRYPTO SIGNAL · {coin}</b>\n\n"
                 f"Направление: <b>{direction}</b>\n"
@@ -924,7 +933,9 @@ async def notify_channel(sig: dict) -> bool:
                 f"SL: <code>{sl:.8g}</code>\n"
                 f"TP: <code>{tp:.8g}</code>\n"
                 f"RR: <b>1:{rr:.2f}</b>\n"
-                f"Режим: <b>{regime}</b>"
+                f"Режим: <b>{regime}</b>\n"
+                f"{score_line}"
+                "<i>Балл — совпадение условий, не вероятность прибыли.</i>"
             )
             await bot.send_message(chat_id=SIGNAL_CHANNEL_ID, text=text)
         finally:
@@ -2699,6 +2710,10 @@ async def init_database() -> None:
             """)
             await conn.execute("""
                 ALTER TABLE signals
+                ADD COLUMN IF NOT EXISTS score SMALLINT
+            """)
+            await conn.execute("""
+                ALTER TABLE signals
                 ADD COLUMN IF NOT EXISTS exit_reason TEXT
             """)
             await conn.execute("""
@@ -2841,6 +2856,7 @@ async def save_backtest_signals(
             strategy_version,
             trade.get("regime"),
             "backtest",
+            int(trade["score"]) if trade.get("score") is not None else None,
             entry_dt,
             exit_dt,
         ))
@@ -2866,9 +2882,9 @@ async def save_backtest_signals(
                     INSERT INTO signals
                         (coin, direction, entry_price, stop_loss, take_profit,
                          result_r, status, entry_reason, exit_reason, exit_price,
-                         strategy_version, regime, source, created_at, closed_at)
+                         strategy_version, regime, source, score, created_at, closed_at)
                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-                            $11, $12, $13, $14, $15)
+                            $11, $12, $13, $14, $15, $16)
                     """,
                     rows,
                 )

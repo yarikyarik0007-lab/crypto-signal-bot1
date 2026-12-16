@@ -9,6 +9,25 @@ COOLDOWN = 16        # свечей после закрытия (4 часа, к�
 def apply(g):
     ema, rsi_, macd_, atr_ = g["_ema_last"], g["compute_rsi"], g["compute_macd"], g["compute_atr"]
     fetch_orig = g["fetch_historical_klines"]
+    from scoring import apply as apply_scoring
+    apply_scoring(g)
+
+    score_schema_ready = False
+
+    async def ensure_score_schema():
+        nonlocal score_schema_ready
+        if score_schema_ready or g.get("_DB_POOL") is None:
+            return score_schema_ready
+        try:
+            async with g["_DB_POOL"].acquire() as conn:
+                await conn.execute("ALTER TABLE signals ADD COLUMN IF NOT EXISTS score SMALLINT")
+                await conn.execute("CREATE INDEX IF NOT EXISTS idx_signals_live_score ON signals (score) WHERE source = 'live'")
+            score_schema_ready = True
+            logging.info("Signal score schema is ready")
+        except Exception:
+            logging.exception("Could not prepare signal score schema; scoring remains display-only")
+        return score_schema_ready
+
 
     def hours(k):
         out = {}
@@ -112,8 +131,10 @@ def apply(g):
                     break
             else:
                 break                              # незакрытую сделку не считаем
+            score_value = g["score_coin"](k[i-399:i+1])["score"]
             trades.append({
                 "dir": sig["direction"],
+                "score": score_value,
                 "r": res[1],
                 "regime": sig["regime"],
                 "entry_price": sig["entry_price"],
@@ -143,6 +164,16 @@ def apply(g):
         pool = g["_DB_POOL"]
         if pool is None:
             return
+        await ensure_score_schema()
+        active_by_coin = {}
+        try:
+            async with pool.acquire() as conn:
+                active_rows = await conn.fetch("""SELECT coin, direction, entry_price, stop_loss, take_profit
+                    FROM signals WHERE source = 'live' AND status = 'ACTIVE'""")
+            active_by_coin = {str(row["coin"]).upper(): dict(row) for row in active_rows}
+        except Exception:
+            logging.exception("Could not load active signals for market statuses")
+
         for coin in g["COINS"]:
             try:
                 last_open = int(time.time() * 1000) // M15 * M15 - M15
@@ -160,6 +191,30 @@ def apply(g):
                         seen[coin] = last_open
                     continue
                 seen[coin] = last_open
+
+                score_data = g["score_coin"](k[-400:])
+                cache = g["_MARKET_CACHE"].setdefault(coin, {"coin": coin, "ok": False})
+                cache.update({
+                    "score": score_data["score"],
+                    "direction": score_data.get("direction"),
+                    "status": score_data["status"],
+                    "score_items": score_data["items"],
+                    "near_level": score_data.get("near_level", False),
+                    "level": score_data.get("level"),
+                    "trend_15m": score_data.get("trend"),
+                })
+                active = active_by_coin.get(coin)
+                if active:
+                    cache.update({
+                        "status": active["direction"],
+                        "active_signal": True,
+                        "signal_entry": active["entry_price"],
+                        "signal_sl": active["stop_loss"],
+                        "signal_tp": active["take_profit"],
+                    })
+                    continue
+                cache["active_signal"] = False
+
                 async with pool.acquire() as conn:
                     day = await conn.fetchval("""SELECT COALESCE(SUM(result_r), 0) FROM signals
                         WHERE source = 'live' AND strategy_version = $1
@@ -176,7 +231,22 @@ def apply(g):
                              coin, last_open, "SIGNAL_FOUND" if sig else "FILTERED", diagnostics)
                 if sig:
                     sig["coin"] = coin
-                    await g["save_live_signal"](sig)
+                    sig["score"] = score_data["score"]
+                    signal_id = await g["save_live_signal"](sig)
+                    if signal_id > 0:
+                        cache.update({
+                            "status": sig["direction"],
+                            "active_signal": True,
+                            "signal_entry": sig["entry_price"],
+                            "signal_sl": sig["sl_price"],
+                            "signal_tp": sig["tp_price"],
+                        })
+                        active_by_coin[coin] = {
+                            "direction": sig["direction"],
+                            "entry_price": sig["entry_price"],
+                            "stop_loss": sig["sl_price"],
+                            "take_profit": sig["tp_price"],
+                        }
             except Exception:
                 logging.exception("scalp check failed: %s", coin)
 
@@ -213,6 +283,7 @@ def apply(g):
         refreshed = checked = last_heartbeat = 0
         while True:
             try:
+                await ensure_score_schema()
                 await check_live_signals()
                 if time.time() - refreshed > 300:
                     refreshed = time.time()
