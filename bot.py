@@ -878,6 +878,9 @@ async def save_live_signal(sig: dict, source: str = "live") -> int:
                     "regime": regime,
                     "reason": reason,
                     "score": score,
+                    # Snapshot of the exact closed candles used to generate the signal.
+                    "chart_candles": sig.get("chart_candles"),
+                    "signal_candle_time": sig.get("signal_candle_time"),
                 }
                 await conn.execute("""
                     INSERT INTO outbox (signal_id, kind, payload)
