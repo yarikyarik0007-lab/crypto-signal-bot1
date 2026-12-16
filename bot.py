@@ -923,7 +923,7 @@ async def notify_channel(sig: dict) -> bool:
                 if sig.get("reason") == "TESTSIGNAL" else ""
             )
             score_line = (
-                f"Балл условий: <b>{int(sig['score'])}/100</b>\\n"
+                f"Балл условий: <b>{int(sig['score'])}/100</b>\n"
                 if sig.get("score") is not None else ""
             )
             text = test_prefix + (
@@ -933,7 +933,7 @@ async def notify_channel(sig: dict) -> bool:
                 f"SL: <code>{sl:.8g}</code>\n"
                 f"TP: <code>{tp:.8g}</code>\n"
                 f"RR: <b>1:{rr:.2f}</b>\n"
-                f"Режим: <b>{regime}</b>\\n"
+                f"Режим: <b>{regime}</b>\n"
                 f"{score_line}"
                 "<i>Балл — совпадение условий, не вероятность прибыли.</i>"
             )
