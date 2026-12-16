@@ -1,5 +1,5 @@
 """Скальп 15м (лонг и шорт), тренд 1ч. Запуск: python strategy.py"""
-import asyncio, datetime, logging, time
+import asyncio, datetime, logging, math, time
 
 M15, H1 = 900_000, 3_600_000
 FEE = 0.0012         # комиссия вход + выход 0.1% и проскальзывание 0.02%
@@ -10,8 +10,10 @@ COOLDOWN = 16        # свечей после закрытия (4 часа, к�
 def daily_risk_snapshot(day_r, active_count):
     """Fail-closed дневной лимит: открытые сделки считаются как возможный стоп."""
     try:
-        realized = float(day_r or 0.0)
-        opened = max(0, int(active_count or 0))
+        if day_r is None or active_count is None:
+            raise ValueError("missing daily risk data")
+        realized = float(day_r)
+        opened = max(0, int(active_count))
         adjusted = realized - opened
         if not math.isfinite(realized):
             raise ValueError("non-finite daily R")
