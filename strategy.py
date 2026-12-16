@@ -6,6 +6,31 @@ FEE = 0.0012         # комиссия вход + выход 0.1% и проск
 DAY_STOP_R = -3.0
 COOLDOWN = 16        # свечей после закрытия (4 часа, как в базе)
 
+
+def daily_risk_snapshot(day_r, active_count):
+    """Fail-closed дневной лимит: открытые сделки считаются как возможный стоп."""
+    try:
+        realized = float(day_r or 0.0)
+        opened = max(0, int(active_count or 0))
+        adjusted = realized - opened
+        if not math.isfinite(realized):
+            raise ValueError("non-finite daily R")
+        return {
+            "locked": adjusted <= DAY_STOP_R,
+            "day_r": realized,
+            "active_count": opened,
+            "risk_adjusted_r": adjusted,
+        }
+    except (TypeError, ValueError, OverflowError):
+        return {
+            "locked": True,
+            "day_r": None,
+            "active_count": 0,
+            "risk_adjusted_r": None,
+            "reason": "risk_data_unavailable",
+        }
+
+
 def apply(g):
     ema, rsi_, macd_, atr_ = g["_ema_last"], g["compute_rsi"], g["compute_macd"], g["compute_atr"]
     fetch_orig = g["fetch_historical_klines"]
@@ -174,9 +199,31 @@ def apply(g):
         except Exception:
             logging.exception("Could not load active signals for market statuses")
 
+        # Один запрос дневного лимита на закрытую M15-свечу, а не по два запроса на каждую монету.
+        last_open = int(time.time() * 1000) // M15 * M15 - M15
+        risk_state = g.get("_DAILY_RISK_GUARD_STATE", {})
+        if risk_state.get("candle") != last_open:
+            try:
+                async with pool.acquire() as conn:
+                    risk_row = await conn.fetchrow("""SELECT
+                        COALESCE(SUM(result_r) FILTER (
+                            WHERE status IN ('WIN', 'LOSS')
+                              AND closed_at >= date_trunc('day', NOW())
+                        ), 0) AS day_r,
+                        COUNT(*) FILTER (
+                            WHERE status = 'ACTIVE' AND strategy_version = $1
+                        ) AS opened
+                        FROM signals WHERE source = 'live'""", g["STRATEGY_VERSION"])
+                risk_state = daily_risk_snapshot(risk_row["day_r"], risk_row["opened"])
+                risk_state["candle"] = last_open
+            except Exception:
+                logging.exception("Could not verify daily risk guard; entries paused fail-closed")
+                risk_state = daily_risk_snapshot(None, None)
+                risk_state.update(candle=last_open, reason="risk_query_failed")
+            g["_DAILY_RISK_GUARD_STATE"] = risk_state
+
         for coin in g["COINS"]:
             try:
-                last_open = int(time.time() * 1000) // M15 * M15 - M15
                 if seen.get(coin) == last_open or time.time() * 1000 - last_open - M15 > 180_000:
                     continue                       # уже проверено или поздно входить
                 k = await closed(coin, 450)
@@ -215,15 +262,12 @@ def apply(g):
                     continue
                 cache["active_signal"] = False
 
-                async with pool.acquire() as conn:
-                    day = await conn.fetchval("""SELECT COALESCE(SUM(result_r), 0) FROM signals
-                        WHERE source = 'live' AND strategy_version = $1
-                        AND closed_at >= date_trunc('day', NOW())""", g["STRATEGY_VERSION"])
-                    opened = await conn.fetchval("""SELECT COUNT(*) FROM signals
-                        WHERE source = 'live' AND status = 'ACTIVE'
-                        AND strategy_version = $1""", g["STRATEGY_VERSION"])
-                if day - opened <= DAY_STOP_R:     # открытые считаем как возможный стоп
-                    logging.info("Scalp diagnostic: coin=%s candle=%s result=daily_risk_guard day_r=%.2f active=%s", coin, last_open, float(day), int(opened))
+                if risk_state.get("locked"):
+                    logging.info(
+                        "Scalp diagnostic: coin=%s candle=%s result=daily_risk_guard day_r=%s adjusted_r=%s active=%s",
+                        coin, last_open, risk_state.get("day_r"),
+                        risk_state.get("risk_adjusted_r"), risk_state.get("active_count")
+                    )
                     continue
                 diagnostics = {}
                 sig = await asyncio.to_thread(evaluate, k[-400:], diagnostics)
