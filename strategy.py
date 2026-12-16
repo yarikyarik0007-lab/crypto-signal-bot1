@@ -1,5 +1,8 @@
 """Скальп 15м (лонг и шорт), тренд 1ч. Запуск: python strategy.py"""
 import asyncio, datetime, logging, time
+from urllib.parse import quote
+
+from aiogram.types import BufferedInputFile, InlineKeyboardMarkup, InlineKeyboardButton
 
 M15, H1 = 900_000, 3_600_000
 FEE = 0.0012         # комиссия вход + выход 0.1% и проскальзывание 0.02%
@@ -252,6 +255,9 @@ def apply(g):
                 if sig:
                     sig["coin"] = coin
                     sig["score"] = score_data["score"]
+                    # Keep a compact, immutable snapshot so retries render the same chart.
+                    sig["chart_candles"] = k[-80:]
+                    sig["signal_candle_time"] = k[-1]["t"]
                     signal_id = await g["save_live_signal"](sig)
                     if signal_id > 0:
                         cache.update({
@@ -374,10 +380,68 @@ def apply(g):
             data = sorted(data, key=lambda x: int(x["time"] if isinstance(x, dict) else x[0]))
         return parse({"data": data})
 
-    async def notify_once(sig):                    # тестовый сигнал один раз
-        if sig.get("entry_reason") == "TESTSIGNAL":
+    async def notify_with_chart(sig):
+        # Сначала гарантируем обычный текстовый сигнал. Ошибка графика не теряет сигнал.
+        if sig.get("reason") == "TESTSIGNAL" or sig.get("entry_reason") == "TESTSIGNAL":
+            return await notify(sig)
+        text_sent = await notify(sig)
+        if not text_sent:
+            return False
+        candles = sig.get("chart_candles") or []
+        if not candles:
+            logging.warning("Signal chart skipped: no persisted candle snapshot for %s", sig.get("coin"))
             return True
-        return await notify(sig)
+        chart_bot = None
+        try:
+            from charting import render_signal_chart
+            coin = str(sig.get("coin", "UNKNOWN")).upper()
+            direction = str(sig.get("direction", "")).upper()
+            entry = float(sig.get("entry_price"))
+            stop = float(sig.get("sl_price", sig.get("stop_loss")))
+            take = float(sig.get("tp_price", sig.get("take_profit")))
+            signal_time = sig.get("signal_candle_time")
+            png = render_signal_chart(
+                candles, coin=coin, direction=direction, entry=entry,
+                stop_loss=stop, take_profit=take,
+                signal_time_ms=int(signal_time) if signal_time is not None else None,
+            )
+            tradingview_symbol = quote(f"BINGX:{coin}USDT.P", safe="")
+            keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(
+                    text="Открыть график в TradingView",
+                    url=f"https://www.tradingview.com/chart/?symbol={tradingview_symbol}",
+                )
+            ]])
+            stamp = "свеча сигнала"
+            caption = (
+                f"📊 <b>{coin}/USDT · 15м</b>\n"
+                f"{direction} · {stamp}\n"
+                f"🟡 Entry: <code>{entry:.8g}</code>\n"
+                f"🔴 SL: <code>{stop:.8g}</code>\n"
+                f"🟢 TP: <code>{take:.8g}</code>\n"
+                "<i>График построен по тем же закрытым свечам BingX, что использовала стратегия. "
+                "Это не скриншот сайта TradingView.</i>"
+            )
+            chart_bot = g["Bot"](
+                token=g["BOT_TOKEN"],
+                default=g["DefaultBotProperties"](parse_mode=g["ParseMode"].HTML),
+            )
+            await chart_bot.send_photo(
+                chat_id=g["SIGNAL_CHANNEL_ID"],
+                photo=BufferedInputFile(png, filename=f"{coin.lower()}-15m-signal.png"),
+                caption=caption,
+                reply_markup=keyboard,
+            )
+            logging.info("Signal chart published: coin=%s direction=%s", coin, direction)
+        except Exception:
+            logging.exception("Signal chart failed; text signal was already delivered")
+        finally:
+            if chart_bot is not None:
+                await chart_bot.session.close()
+        return True
+
+    async def notify_once(sig):                    # тестовый сигнал один раз
+        return await notify_with_chart(sig)
 
     async def recent_fixed(limit=5, source="backtest"):
         if source != "backtest" or g["_DB_POOL"] is None:
