@@ -24,7 +24,7 @@ def test_chart_is_a_png_and_contains_signal_levels():
         _candles(), coin="BTC", direction="LONG",
         entry=110.0, stop_loss=105.0, take_profit=120.0,
     )
-    assert png.startswith(b"\\x89PNG\\r\\n\\x1a\\n")
+    assert png.startswith(bytes([137, 80, 78, 71, 13, 10, 26, 10]))
     assert len(png) > 10_000
 
 
