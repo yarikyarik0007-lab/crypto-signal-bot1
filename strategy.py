@@ -1,5 +1,5 @@
 """Скальп 15м (лонг и шорт), тренд 1ч. Запуск: python strategy.py"""
-import asyncio, datetime, logging, math, time
+import asyncio, datetime, logging, time
 
 M15, H1 = 900_000, 3_600_000
 FEE = 0.0012         # комиссия вход + выход 0.1% и проскальзывание 0.02%
@@ -7,36 +7,10 @@ DAY_STOP_R = -3.0
 COOLDOWN = 16        # свечей после закрытия (4 часа, как в базе)
 
 
-def daily_risk_snapshot(day_r, active_count):
-    """Fail-closed дневной лимит: открытые сделки считаются как возможный стоп."""
-    try:
-        if day_r is None or active_count is None:
-            raise ValueError("missing daily risk data")
-        realized = float(day_r)
-        opened = max(0, int(active_count))
-        adjusted = realized - opened
-        if not math.isfinite(realized):
-            raise ValueError("non-finite daily R")
-        return {
-            "locked": adjusted <= DAY_STOP_R,
-            "day_r": realized,
-            "active_count": opened,
-            "risk_adjusted_r": adjusted,
-        }
-    except (TypeError, ValueError, OverflowError):
-        return {
-            "locked": True,
-            "day_r": None,
-            "active_count": 0,
-            "risk_adjusted_r": None,
-            "reason": "risk_data_unavailable",
-        }
-
-
 def apply(g):
     ema, rsi_, macd_, atr_ = g["_ema_last"], g["compute_rsi"], g["compute_macd"], g["compute_atr"]
     fetch_orig = g["fetch_historical_klines"]
-    from scoring import apply as apply_scoring
+    from scoring import apply as apply_scoring, daily_risk_snapshot
     apply_scoring(g)
 
     score_schema_ready = False
