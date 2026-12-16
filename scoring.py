@@ -379,25 +379,42 @@ def apply(g):
             return signal_id
         g["save_live_signal"] = save_with_score
 
-    original_notify = g.get("notify_channel")
-    if original_notify:
+    if g.get("Bot") and g.get("SIGNAL_CHANNEL_ID"):
         async def notify_with_score(sig):
-            # Сохраняем существующую отправку; для карточки канала добавляем оценку через отдельное сообщение.
-            sent = await original_notify(sig)
-            if sent and sig.get("score") is not None and g.get("SIGNAL_CHANNEL_ID"):
+            if not g.get("BOT_TOKEN"):
+                g["logging"].error("notify_with_score skipped: BOT_TOKEN is empty")
+                return False
+            try:
+                coin = str(sig.get("coin", "UNKNOWN"))
+                direction = str(sig.get("direction", "")).upper()
+                entry = float(sig.get("entry_price"))
+                stop = float(sig.get("sl_price", sig.get("stop_loss")))
+                take = float(sig.get("tp_price", sig.get("take_profit")))
+                rr = float(sig.get("rr", 0))
+                score_value = max(0, min(100, int(sig.get("score", 0))))
+                regime = str(sig.get("regime", "UNKNOWN"))
+                test_prefix = "🧪 <b>ТЕСТОВЫЙ СИГНАЛ (не торговать)</b>\\n\\n" if sig.get("reason") == "TESTSIGNAL" else ""
+                text = test_prefix + (
+                    f"📣 <b>CRYPTO SIGNAL · {coin}</b>\\n\\n"
+                    f"Направление: <b>{direction}</b>\\n"
+                    f"Балл условий: <b>{score_value}/100</b>\\n"
+                    f"Entry: <code>{entry:.8g}</code>\\n"
+                    f"SL: <code>{stop:.8g}</code>\\n"
+                    f"TP: <code>{take:.8g}</code>\\n"
+                    f"RR: <b>1:{rr:.2f}</b>\\n"
+                    f"Режим: <b>{regime}</b>\\n"
+                    "<i>Балл — совпадение условий, не вероятность прибыли.</i>"
+                )
+                bot = g["Bot"](token=g["BOT_TOKEN"],
+                    default=g["DefaultBotProperties"](parse_mode=g["ParseMode"].HTML))
                 try:
-                    bot = g["Bot"](token=g["BOT_TOKEN"],
-                        default=g["DefaultBotProperties"](parse_mode=g["ParseMode"].HTML))
-                    try:
-                        await bot.send_message(
-                            chat_id=g["SIGNAL_CHANNEL_ID"],
-                            text=f"📊 <b>Балл условий: {int(sig['score'])}/100</b>\n<i>Не является вероятностью прибыли.</i>",
-                        )
-                    finally:
-                        await bot.session.close()
-                except Exception:
-                    g["logging"].exception("Could not publish score line")
-            return sent
+                    await bot.send_message(chat_id=g["SIGNAL_CHANNEL_ID"], text=text[:4000])
+                finally:
+                    await bot.session.close()
+                return True
+            except Exception:
+                g["logging"].exception("notify_with_score failed")
+                return False
         g["notify_channel"] = notify_with_score
 
     original_stats = g.get("render_stats")
