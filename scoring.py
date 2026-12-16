@@ -179,15 +179,18 @@ def score_coin(k15, *, ema_last=None, rsi_fn=None, macd_fn=None, atr_fn=None):
         volume_profile[bucket] = volume_profile.get(bucket, 0.0) + float(candle["v"])
     if volume_profile:
         poc = lows + (max(volume_profile, key=volume_profile.get) + 0.5) * step
-    if selected is not None and poc is not None:
+    if hit and selected is not None and poc is not None:
         poc_ok = abs(poc - selected) <= selected * 0.005
     mark("poc", poc_ok, f"POC {poc:.8g}" if poc is not None else "нет данных")
 
     atr_value = atr_fn(k15[-100:]) if atr_fn else None
     price = float(s["c"])
     stop_distance = None
-    if _finite(atr_value) and float(atr_value) > 0 and selected is not None:
-        stop_distance = max(1.2 * float(atr_value), abs(price - touch) + 0.2 * float(atr_value))
+    if _finite(atr_value) and float(atr_value) > 0 and hit and selected is not None:
+        stop_distance = max(
+            1.2 * float(atr_value),
+            (price - touch) * sign + 0.2 * float(atr_value),
+        )
     min_stop_pct = max(0.003, 3.0 * FEE_RATE_ROUND_TRIP)
     atr_ok = bool(stop_distance is not None and price > 0
                   and min_stop_pct <= stop_distance / price <= 0.03)
