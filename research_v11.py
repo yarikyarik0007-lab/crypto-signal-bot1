@@ -131,7 +131,7 @@ def simulate_trade(candles: list[dict], signal_index: int, signal: dict,
 
 
 def run_variant(candles: list[dict], evaluator: Callable, params: dict,
-                start_index: int, end_index: int) -> list[dict]:
+                start_index: int, end_index: int, score_fn: Callable | None = None) -> list[dict]:
     """Evaluate only prefixes ending at the signal candle (no future bars passed in)."""
     trades = []
     i = max(WARMUP_CANDLES, start_index)
@@ -146,6 +146,8 @@ def run_variant(candles: list[dict], evaluator: Callable, params: dict,
             i += 1
             continue
         trade["signal_time"] = candles[i].get("t")
+        if score_fn is not None:
+            trade["score"] = int(score_fn(prefix))
         trades.append(trade)
         i = trade["exit_index"] + COOLDOWN_CANDLES
     return trades
@@ -175,6 +177,25 @@ def summarize(trades: list[dict]) -> dict:
         "target_exits": sum(t["exit_reason"] == "TAKE_PROFIT" for t in trades),
         "time_exits": sum(t["exit_reason"] == "TIME_EXIT" for t in trades),
     }
+
+
+def summarize_score_buckets(trades: list[dict]) -> dict:
+    """Outcome statistics by the production score at the signal candle."""
+    buckets = {
+        "0-29": lambda score: 0 <= score < 30,
+        "30-49": lambda score: 30 <= score < 50,
+        "50-59": lambda score: 50 <= score < 60,
+        "60-69": lambda score: 60 <= score < 70,
+        "70-79": lambda score: 70 <= score < 80,
+        "80-89": lambda score: 80 <= score < 90,
+        "90-100": lambda score: 90 <= score <= 100,
+    }
+    result = {}
+    for name, predicate in buckets.items():
+        subset = [trade for trade in trades if isinstance(trade.get("score"), int)
+                  and predicate(trade["score"])]
+        result[name] = summarize(subset)
+    return result
 
 
 def split_indices(candle_count: int) -> tuple[int, int]:
@@ -218,8 +239,13 @@ async def collect_data(coins: list[str], target: int = 10000) -> dict[str, list[
 
 async def build_report(coins: list[str], target: int = 10000) -> dict:
     import bot
+    import scoring
 
     data = await collect_data(coins, target)
+    score_fn = lambda prefix: scoring.score_coin(
+        prefix, ema_last=bot._ema_last, rsi_fn=bot.compute_rsi,
+        macd_fn=bot.compute_macd, atr_fn=bot.compute_atr
+    )["score"]
     report = {
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "strategy_baseline": "v1.0-scalp15m",
@@ -252,8 +278,12 @@ async def build_report(coins: list[str], target: int = 10000) -> dict:
             "variants": {},
         }
         for name, params in VARIANTS.items():
-            is_trades = run_variant(candles, bot.evaluate_signal, params, WARMUP_CANDLES, split)
-            oos_trades = run_variant(candles, bot.evaluate_signal, params, split, end)
+            is_trades = run_variant(
+                candles, bot.evaluate_signal, params, WARMUP_CANDLES, split, score_fn=score_fn
+            )
+            oos_trades = run_variant(
+                candles, bot.evaluate_signal, params, split, end, score_fn=score_fn
+            )
             report["coins"][coin]["variants"][name] = {
                 "IS": summarize(is_trades), "OOS": summarize(oos_trades),
             }
@@ -274,10 +304,11 @@ async def build_report(coins: list[str], target: int = 10000) -> dict:
 
             candidate_params = {"confirmation_mode": "poc", "min_adx": None}
             candidate_is = run_variant(
-                candles, candidate_evaluator, candidate_params, WARMUP_CANDLES, split
+                candles, candidate_evaluator, candidate_params, WARMUP_CANDLES, split,
+                score_fn=score_fn
             )
             candidate_oos = run_variant(
-                candles, candidate_evaluator, candidate_params, split, end
+                candles, candidate_evaluator, candidate_params, split, end, score_fn=score_fn
             )
             report["coins"][coin].setdefault("directional_candidates", {})[candidate_name] = {
                 "allowed_direction": allowed_direction,
@@ -291,12 +322,16 @@ async def build_report(coins: list[str], target: int = 10000) -> dict:
         report["variants"][name] = {
             "IS": summarize(periods["IS"]),
             "OOS": summarize(periods["OOS"]),
+            "score_buckets_IS": summarize_score_buckets(periods["IS"]),
+            "score_buckets_OOS": summarize_score_buckets(periods["OOS"]),
         }
     for name, periods in candidate_trades.items():
         report["directional_candidates"][name] = {
             "allowed": DIRECTIONAL_CANDIDATES[name],
             "IS": summarize(periods["IS"]),
             "OOS": summarize(periods["OOS"]),
+            "score_buckets_IS": summarize_score_buckets(periods["IS"]),
+            "score_buckets_OOS": summarize_score_buckets(periods["OOS"]),
         }
     return report
 
@@ -333,6 +368,23 @@ def render_markdown(report: dict) -> str:
             f"{candidate['IS']['avg_r']} | {candidate['OOS']['trades']} | "
             f"{candidate['OOS']['avg_r']} | {candidate['OOS']['profit_factor']} |"
         )
+    lines += [
+        "", "## Production score buckets — out of sample", "",
+        "| Variant | Score | Trades | WR | Avg R | PF | Total R |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for name, periods in report["variants"].items():
+        for bucket, stats in periods["score_buckets_OOS"].items():
+            lines.append(
+                f"| {name} | {bucket} | {stats['trades']} | {stats['win_rate']} | "
+                f"{stats['avg_r']} | {stats['profit_factor']} | {stats['total_r']} |"
+            )
+    for name, periods in report["directional_candidates"].items():
+        for bucket, stats in periods["score_buckets_OOS"].items():
+            lines.append(
+                f"| {name} | {bucket} | {stats['trades']} | {stats['win_rate']} | "
+                f"{stats['avg_r']} | {stats['profit_factor']} | {stats['total_r']} |"
+            )
     lines += ["", "## Per-coin results", ""]
     for coin, data in report["coins"].items():
         lines.append(f"### {coin} ({data['candles']} candles)")
@@ -351,6 +403,7 @@ def render_markdown(report: dict) -> str:
         "- A small or empty OOS sample is inconclusive, not a pass.",
         "- Do not select the best variant by IS performance alone.",
         "- Directional candidates were proposed after reviewing prior results; their OOS segment is exploratory and not a fully independent holdout.",
+        "- Scores are calculated from the same closed-candle prefix available at signal time; they are alignment points, not win probabilities.",
         "- This report does not simulate portfolio-level concurrent positions or funding payments.",
         "- Verify the actual BingX fee tier before treating these cost assumptions as final.",
     ]
