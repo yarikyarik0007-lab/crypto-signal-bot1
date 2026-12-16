@@ -370,7 +370,7 @@ async def fetch_historical_klines(symbol: str, interval: str = "4h", target: int
 
     all_by_time: dict[int, dict] = {}
     end_time = None
-    for _ in range(10):
+    for _ in range(24):
         if len(all_by_time) >= target:
             break
         params = {"symbol": symbol, "interval": interval, "limit": 500}

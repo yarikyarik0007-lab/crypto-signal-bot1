@@ -1,0 +1,40 @@
+name: Strategy v1.1 research
+
+on:
+  push:
+    branches:
+      - strategy-audit-v1-1
+    paths:
+      - "strategy.py"
+      - "research_v11.py"
+      - "tests/**"
+      - ".github/workflows/research-v11.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt pytest pytest-asyncio
+      - name: Run deterministic tests
+        run: python -m pytest -q
+      - name: Fetch market data and compare variants
+        run: python research_v11.py --candles 10000 --output research-results
+      - name: Upload research report
+        uses: actions/upload-artifact@v4
+        with:
+          name: crypto-signals-v1-1-research
+          path: research-results/
+          if-no-files-found: error
+          retention-days: 30

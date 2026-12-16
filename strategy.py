@@ -36,8 +36,27 @@ def apply(g):
             out.setdefault(c["t"] // H1, []).append(c)
         return [v[-1]["c"] for v in out.values() if len(v) == 4]
 
-    def evaluate(k, diagnostics=None):
-        """k: закрытые 15м свечи, последние 400. Диагностика не меняет торговые условия."""
+    def hours_ohlcv(k):
+        """Собирает только полные последовательные H1-свечи из закрытых M15."""
+        grouped = {}
+        for candle in k:
+            grouped.setdefault(candle["t"] // H1, []).append(candle)
+        result = []
+        for bucket in grouped.values():
+            bucket = sorted(bucket, key=lambda x: x["t"])
+            if len(bucket) != 4:
+                continue
+            if any(bucket[i]["t"] != bucket[0]["t"] + i * M15 for i in range(4)):
+                continue
+            result.append({
+                "t": bucket[0]["t"], "o": bucket[0]["o"],
+                "h": max(x["h"] for x in bucket), "l": min(x["l"] for x in bucket),
+                "c": bucket[-1]["c"], "v": sum(x["v"] for x in bucket),
+            })
+        return result
+
+    def evaluate(k, diagnostics=None, confirmation_mode="poc", min_adx=None):
+        """k: только закрытые M15 свечи; параметры используются в исследовательском режиме."""
         def reject(reason):
             if diagnostics is not None:
                 diagnostics[reason] = diagnostics.get(reason, 0) + 1
@@ -47,10 +66,15 @@ def apply(g):
         avg = sum(c["v"] for c in k[-21:-1]) / 20
         if not avg or s["v"] < avg * 1.2:
             return reject("volume_below_1.2x")
-        h1 = hours(k)
+        h1_bars = hours_ohlcv(k)
+        h1 = [bar["c"] for bar in h1_bars]
         if len(h1) < 50:
             return reject("not_enough_h1_candles")
         f, sl_ = ema(h1, 20), ema(h1, 50)
+        if min_adx is not None:
+            adx = g["compute_adx"](h1_bars)
+            if adx is None or adx < min_adx:
+                return reject("adx_below_threshold")
         if f > sl_ and h1[-1] > sl_ and s["c"] > s["o"]:
             d = 1
         elif f < sl_ and h1[-1] < sl_ and s["c"] < s["o"]:
@@ -84,9 +108,17 @@ def apply(g):
             b = int((c["c"] - lows) / step)
             vp[b] = vp.get(b, 0) + c["v"]
         poc = lows + (max(vp, key=vp.get) + 0.5) * step
+        if confirmation_mode == "vwap":
+            window = k[-96:]
+            total_volume = sum(max(0.0, c["v"]) for c in window)
+            vwap = (sum(((c["h"] + c["l"] + c["c"]) / 3) * max(0.0, c["v"])
+                        for c in window) / total_volume) if total_volume > 0 else None
+            third_confirmation = vwap is not None and abs(vwap - level) <= level * 0.005
+        else:
+            third_confirmation = abs(poc - level) <= level * 0.005
         ok = [(45 <= r <= 68) if d == 1 else (32 <= r <= 55),
               (m["hist"] - mp["hist"]) * d > 0,
-              abs(poc - level) <= level * 0.005]
+              third_confirmation]
         if sum(ok) < 2:
             if diagnostics is not None:
                 diagnostics["filters_rsi_macd_poc"] = diagnostics.get("filters_rsi_macd_poc", 0) + 1
@@ -360,7 +392,7 @@ def apply(g):
         return "\\n".join(lines)
 
     g.update(STRATEGY_VERSION="v1.0-scalp15m", fetch_historical_klines=fetch,
-             run_backtest=run_backtest, run_backtest_baseline=lambda *a, **kw: [],
+             evaluate_signal=evaluate, run_backtest=run_backtest, run_backtest_baseline=lambda *a, **kw: [],
              market_data_loop=market_loop,
              render_backtest=lambda coin, n, st: report(f"Бэктест · {coin}", st),
              render_backtest_all=report_all)
