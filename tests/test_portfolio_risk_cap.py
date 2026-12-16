@@ -31,3 +31,16 @@ def test_portfolio_cap_rejects_invalid_limit():
         pass
     else:
         raise AssertionError("zero position cap must be rejected")
+
+def test_portfolio_cap_tracks_peak_after_a_position_is_reused():
+    trades = [
+        {"coin": "BTC", "direction": "LONG", "entry_time": 0, "exposure_end_time": 10, "r": 1.0},
+        {"coin": "ETH", "direction": "SHORT", "entry_time": 0, "exposure_end_time": 10, "r": -1.0},
+        {"coin": "SOL", "direction": "LONG", "entry_time": 0, "exposure_end_time": 10, "r": 1.0},
+        {"coin": "XRP", "direction": "SHORT", "entry_time": 5, "exposure_end_time": 15, "r": -1.0},
+        {"coin": "BNB", "direction": "LONG", "entry_time": 10, "exposure_end_time": 20, "r": 1.0},
+    ]
+    accepted, skipped, peak = simulate_portfolio_cap(trades, 2)
+    assert len(accepted) == 2
+    assert skipped == 3
+    assert peak == 2
