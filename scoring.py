@@ -341,18 +341,17 @@ def apply(g):
                 emoji = g["STATUS_EMOJI"].get(status, "⚪")
                 score_value = state.get("score")
                 score_label = str(int(score_value)) if score_value is not None else "—"
-                style = g.get("STATUS_BUTTON_STYLE", {}).get(status)
-                builder.button(text=f"{emoji} {coin} {score_label}", callback_data=f"coin:{coin}", style=style)
+                builder.button(text=f"{emoji} {coin} {score_label}", callback_data=f"coin:{coin}")
             builder.adjust(3)
             builder.row(
-                g["InlineKeyboardButton"](text="🔄 Обновить", callback_data="refresh", style="primary"),
-                g["InlineKeyboardButton"](text="ℹ️ Памятка", callback_data="legend", style="primary"),
+                g["InlineKeyboardButton"](text="🔄 Обновить", callback_data="refresh"),
+                g["InlineKeyboardButton"](text="ℹ️ Памятка", callback_data="legend"),
             )
             builder.row(
-                g["InlineKeyboardButton"](text="📰 Новости", callback_data="news", style="primary"),
-                g["InlineKeyboardButton"](text="📊 Статистика", callback_data="stats", style="primary"),
+                g["InlineKeyboardButton"](text="📰 Новости", callback_data="news"),
+                g["InlineKeyboardButton"](text="📊 Статистика", callback_data="stats"),
             )
-            builder.row(g["InlineKeyboardButton"](text="🧪 Бэктест по всем монетам", callback_data="backtest_all", style="primary"))
+            builder.row(g["InlineKeyboardButton"](text="🧪 Бэктест по всем монетам", callback_data="backtest_all"))
             return builder.as_markup()
         g["main_menu_keyboard"] = scored_keyboard
 
