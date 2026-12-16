@@ -18,6 +18,34 @@ SCORE_THRESHOLDS = {
     "interest": 50,
     "wait": 70,
 }
+
+
+def daily_risk_snapshot(day_r, active_count, stop_r=-3.0):
+    """Fail-closed дневной лимит: открытые сделки считаются как возможный стоп."""
+    try:
+        if day_r is None or active_count is None:
+            raise ValueError("missing daily risk data")
+        realized = float(day_r)
+        opened = max(0, int(active_count))
+        adjusted = realized - opened
+        if not math.isfinite(realized):
+            raise ValueError("non-finite daily R")
+        return {
+            "locked": adjusted <= float(stop_r),
+            "day_r": realized,
+            "active_count": opened,
+            "risk_adjusted_r": adjusted,
+        }
+    except (TypeError, ValueError, OverflowError):
+        return {
+            "locked": True,
+            "day_r": None,
+            "active_count": 0,
+            "risk_adjusted_r": None,
+            "reason": "risk_data_unavailable",
+        }
+
+
 VOLUME_MULTIPLIER = 1.2
 LEVEL_NEAR_PCT = 0.008       # расстояние до зоны для статуса INTEREST_ZONE
 LEVEL_TOUCH_PCT = 0.004      # совпадает с фильтром evaluate()
