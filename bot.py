@@ -29,12 +29,10 @@ BINGX_BASE = "https://open-api.bingx.com"
 BINGX_SYMBOL = {coin: f"{coin}-USDT" for coin in COINS}
 
 STATUS_EMOJI = {
-    "NONE": "⚪", "WATCH": "👀", "INTEREST_ZONE": "🔵",
+    "NONE": "⚪", "WATCH": "🟠", "INTEREST_ZONE": "🔵",
     "WAIT": "🟡", "LONG": "🟢", "SHORT": "🔴",
 }
 
-# Telegram Bot API 9.4 native button backgrounds.
-STATUS_BUTTON_STYLE = {"INTEREST_ZONE": "primary", "LONG": "success", "SHORT": "danger"}
 
 DATA_NOTE = "📡 <i>Реальные данные BingX · вход и балл появятся позже</i>"
 
@@ -2041,29 +2039,29 @@ def main_menu_keyboard(states: dict) -> InlineKeyboardMarkup:
     for coin in COINS:
         status = states[coin]["status"]
         emoji = STATUS_EMOJI[status]
-        builder.button(text=f"{emoji} {coin}", callback_data=f"coin:{coin}", style=STATUS_BUTTON_STYLE.get(status))
+        builder.button(text=f"{emoji} {coin}", callback_data=f"coin:{coin}")
     builder.adjust(3)
     builder.row(
-        InlineKeyboardButton(text="🔄 Обновить", callback_data="refresh", style="primary"),
-        InlineKeyboardButton(text="ℹ️ Памятка", callback_data="legend", style="primary"),
+        InlineKeyboardButton(text="🔄 Обновить", callback_data="refresh"),
+        InlineKeyboardButton(text="ℹ️ Памятка", callback_data="legend"),
     )
     builder.row(
-        InlineKeyboardButton(text="📰 Новости", callback_data="news", style="primary"),
-        InlineKeyboardButton(text="📊 Статистика", callback_data="stats", style="primary"),
+        InlineKeyboardButton(text="📰 Новости", callback_data="news"),
+        InlineKeyboardButton(text="📊 Статистика", callback_data="stats"),
     )
-    builder.row(InlineKeyboardButton(text="🧪 Бэктест по всем монетам", callback_data="backtest_all", style="primary"))
+    builder.row(InlineKeyboardButton(text="🧪 Бэктест по всем монетам", callback_data="backtest_all"))
     return builder.as_markup()
 
 
 def coin_card_keyboard(coin: str) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="📋 Детали", callback_data=f"details:{coin}", style="primary"),
-        InlineKeyboardButton(text="🧪 Бэктест", callback_data=f"backtest:{coin}", style="primary"),
+        InlineKeyboardButton(text="📋 Детали", callback_data=f"details:{coin}"),
+        InlineKeyboardButton(text="🧪 Бэктест", callback_data=f"backtest:{coin}"),
     )
     builder.row(
-        InlineKeyboardButton(text="🔄 Обновить", callback_data=f"coin:{coin}", style="primary"),
-        InlineKeyboardButton(text="⬅️ Назад", callback_data="back", style="primary"),
+        InlineKeyboardButton(text="🔄 Обновить", callback_data=f"coin:{coin}"),
+        InlineKeyboardButton(text="⬅️ Назад", callback_data="back"),
     )
     return builder.as_markup()
 
@@ -2071,8 +2069,8 @@ def coin_card_keyboard(coin: str) -> InlineKeyboardMarkup:
 def back_keyboard(coin: str | None = None) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     if coin:
-        builder.row(InlineKeyboardButton(text="⬅️ К монете", callback_data=f"coin:{coin}", style="primary"))
-    builder.row(InlineKeyboardButton(text="🏠 В меню", callback_data="back", style="primary"))
+        builder.row(InlineKeyboardButton(text="⬅️ К монете", callback_data=f"coin:{coin}"))
+    builder.row(InlineKeyboardButton(text="🏠 В меню", callback_data="back"))
     return builder.as_markup()
 
 router = Router()
