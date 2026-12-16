@@ -18,6 +18,34 @@ SCORE_THRESHOLDS = {
     "interest": 50,
     "wait": 70,
 }
+
+
+def daily_risk_snapshot(day_r, active_count, stop_r=-3.0):
+    """Fail-closed дневной лимит: открытые сделки считаются как возможный стоп."""
+    try:
+        if day_r is None or active_count is None:
+            raise ValueError("missing daily risk data")
+        realized = float(day_r)
+        opened = max(0, int(active_count))
+        adjusted = realized - opened
+        if not math.isfinite(realized):
+            raise ValueError("non-finite daily R")
+        return {
+            "locked": adjusted <= float(stop_r),
+            "day_r": realized,
+            "active_count": opened,
+            "risk_adjusted_r": adjusted,
+        }
+    except (TypeError, ValueError, OverflowError):
+        return {
+            "locked": True,
+            "day_r": None,
+            "active_count": 0,
+            "risk_adjusted_r": None,
+            "reason": "risk_data_unavailable",
+        }
+
+
 VOLUME_MULTIPLIER = 1.2
 LEVEL_NEAR_PCT = 0.008       # расстояние до зоны для статуса INTEREST_ZONE
 LEVEL_TOUCH_PCT = 0.004      # совпадает с фильтром evaluate()
@@ -56,6 +84,14 @@ def _empty_items():
          "passed": False, "detail": "нет данных"}
         for key, title in labels
     ]
+
+
+def score_at_index(candles, end_index, *, window=400, **kwargs):
+    """Causal score for one historical candle; candles after end_index are never read."""
+    if not isinstance(end_index, int) or end_index < 0 or end_index >= len(candles):
+        return score_coin([], **kwargs)
+    start = max(0, end_index - window + 1)
+    return score_coin(candles[start:end_index + 1], **kwargs)
 
 
 def score_coin(k15, *, ema_last=None, rsi_fn=None, macd_fn=None, atr_fn=None):
@@ -222,6 +258,9 @@ def apply(g):
         return score_coin(k15, ema_last=ema, rsi_fn=rsi, macd_fn=macd, atr_fn=atr)
 
     g["score_coin"] = scorer
+    g["score_at_index"] = lambda candles, end_index: score_at_index(
+        candles, end_index, ema_last=ema, rsi_fn=rsi, macd_fn=macd, atr_fn=atr
+    )
     g["SCORE_WEIGHTS"] = dict(SCORE_WEIGHTS)
     g["SCORE_THRESHOLDS"] = dict(SCORE_THRESHOLDS)
 
@@ -265,6 +304,16 @@ def apply(g):
             ]
             lines = ["🤖 <b>Crypto Signals</b>",
                      "📊 Балл — совпадение условий, не вероятность прибыли.", ""]
+            risk = g.get("_DAILY_RISK_GUARD_STATE") or {}
+            if risk.get("locked"):
+                if risk.get("day_r") is None:
+                    lines[2:2] = ["⛔ <b>Пауза по риску:</b> не удалось проверить дневной лимит. Новые входы временно остановлены.", ""]
+                else:
+                    lines[2:2] = [
+                        f"⛔ <b>Дневная пауза:</b> {float(risk['day_r']):+.2f}R · "
+                        f"с учётом открытых: {float(risk['risk_adjusted_r']):+.2f}R. Новые входы остановлены до сброса дневного лимита.",
+                        "",
+                    ]
             for title, statuses in groups:
                 lines.append(f"<b>{title}</b>")
                 coins = []
@@ -337,6 +386,9 @@ def apply(g):
             if price is not None:
                 lines.extend(["", f"Цена: <code>{float(price):.8g}</code>"])
             lines.append("")
+            risk = g.get("_DAILY_RISK_GUARD_STATE") or {}
+            if risk.get("locked"):
+                lines.append("⛔ Новые входы остановлены дневным защитным лимитом.")
             lines.append("Балл отражает совпадение технических условий и не является вероятностью прибыли.")
             return "\n".join(lines)[:3900]
         g["render_coin_card"] = render_card
