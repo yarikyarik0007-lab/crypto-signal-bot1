@@ -377,7 +377,7 @@ def apply(g):
                 lines.extend([
                     "",
                     ("⏳ <b>Ожидает триггерного входа</b>" if state.get("pending_signal")
-                     else "📍 <b>Сделка активна</b>"),
+                     else "📍 <b>Уровень входа достигнут</b>"),
                     f"Вход: <code>{float(state['signal_entry']):.8g}</code>",
                     f"Стоп: <code>{float(state['signal_sl']):.8g}</code>",
                     f"Тейк: <code>{float(state['signal_tp']):.8g}</code>",
