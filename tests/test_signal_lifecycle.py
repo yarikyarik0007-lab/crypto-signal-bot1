@@ -25,3 +25,11 @@ def test_long_trigger_requires_open_below_entry_and_high_touch():
 def test_short_trigger_requires_open_above_entry_and_low_touch():
     assert candle_triggers_entry("SHORT", 100, {"o":101,"h":102,"l":99})
     assert not candle_triggers_entry("SHORT", 100, {"o":99,"h":101,"l":98})
+
+def test_invalid_quote_and_direction_fail_closed():
+    assert quote_is_waiting_for_trigger("SIDEWAYS", 100, 99)[0] is False
+    assert quote_is_waiting_for_trigger("LONG", 100, float("nan"))[0] is False
+
+
+def test_malformed_candle_does_not_trigger():
+    assert not candle_triggers_entry("LONG", 100, {"o": 99, "h": 98, "l": 97})
