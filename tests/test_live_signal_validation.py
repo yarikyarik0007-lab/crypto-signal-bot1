@@ -69,7 +69,7 @@ def valid_signal(direction="SHORT"):
     return {
         "coin": "ETH", "direction": "LONG",
         "entry_price": 100.0, "sl_price": 99.0, "tp_price": 102.0,
-        "rr": 2.0, "regime": "TEST", "reason": "unit test",
+        "rr": 2.0, "regime": "TEST", "reason": "unit test", "signal_candle_time": 1797530400000,
     }
 
 
