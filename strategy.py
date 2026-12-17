@@ -389,7 +389,7 @@ def apply(g):
                                 """, when, row["id"])
                                 if updated == "UPDATE 1":
                                     await notify_signal_status(
-                                        row, "🟢 <b>ВХОД АКТИВИРОВАН</b> · цена достигла триггерного уровня. Бот отслеживает стоп и тейк."
+                                        row, "🟢 <b>УРОВЕНЬ ВХОДА ДОСТИГНУТ</b> · отметка по закрытой свече 15м. Проверь фактическое исполнение ордера на бирже."
                                     )
                                 logging.info("Signal entry triggered: id=%s coin=%s direction=%s",
                                              row["id"], row["coin"], row["direction"])
@@ -549,7 +549,7 @@ def apply(g):
                 lines.extend([
                     title,
                     f"Сигналов всего: <b>{int(row['signals'] or 0)}</b>",
-                    f"⏳ Ожидают входа: {int(row['pending'] or 0)} · 🟢 В сделке: {int(row['active'] or 0)}",
+                    f"⏳ Ожидают входа: {int(row['pending'] or 0)} · 🟢 Уровень входа достигнут: {int(row['active'] or 0)}",
                     f"🚫 Отменено: {int(row['cancelled'] or 0)}",
                     f"✅ Тейк: {wins} · 🛑 Стоп: {losses}",
                     f"🎯 Win Rate: {wr:.1f}%" if wr is not None else "🎯 Win Rate: н/д (нет закрытых сделок)",
@@ -611,7 +611,7 @@ def apply(g):
                 lines.append(f"{row['bucket']}: {count} · WR {wr:.1f}% · avg {float(row['avg_r']):+.2f}R")
             lines.extend([
                 "", "ℹ️ R считается только по фактически активированным и закрытым сигналам; отмены не входят в Win Rate и итоговый R.",
-                "Комиссия и проскальзывание учитываются по текущей модели бота. Это статистика сигналов, не доходность счёта.",
+                "Проверка идёт по закрытым свечам 15м; это не подтверждение фактического исполнения ордера и не доходность счёта.",
                 "Оценка 0–100 — совпадение условий, не вероятность прибыли.",
             ])
             return "\n".join(lines)[:3900]
