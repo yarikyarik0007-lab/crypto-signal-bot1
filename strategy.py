@@ -242,6 +242,7 @@ def apply(g):
                     })
                     continue
                 cache["active_signal"] = False
+                cache["pending_signal"] = False
 
                 if risk_state.get("locked"):
                     logging.info(
@@ -254,6 +255,24 @@ def apply(g):
                 sig = await asyncio.to_thread(evaluate, k[-400:], diagnostics)
                 logging.info("Scalp diagnostic: coin=%s candle=%s result=%s details=%s",
                              coin, last_open, "SIGNAL_FOUND" if sig else "FILTERED", diagnostics)
+                if diagnostics:
+                    try:
+                        diagnostic_rows = [
+                            (last_open, coin, str(metric), int(value))
+                            for metric, value in diagnostics.items()
+                            if isinstance(value, (int, float))
+                        ]
+                        if diagnostic_rows:
+                            async with pool.acquire() as conn:
+                                await conn.executemany("""
+                                    INSERT INTO signal_filter_diagnostics
+                                        (candle_time, coin, metric, value)
+                                    VALUES ($1, $2, $3, $4)
+                                    ON CONFLICT (candle_time, coin, metric)
+                                    DO UPDATE SET value=EXCLUDED.value, created_at=NOW()
+                                """, diagnostic_rows)
+                    except Exception:
+                        logging.exception("Could not persist filter diagnostics for %s", coin)
                 if sig:
                     sig["coin"] = coin
                     sig["score"] = score_data["score"]
@@ -281,6 +300,28 @@ def apply(g):
             except Exception:
                 logging.exception("scalp check failed: %s", coin)
 
+    async def notify_signal_status(row, text):
+        """Отвечает на исходное сообщение о сигнале при смене его статуса."""
+        message_id = row["telegram_message_id"]
+        if not message_id or not g.get("SIGNAL_CHANNEL_ID"):
+            return
+        client = None
+        try:
+            client = g["Bot"](
+                token=g["BOT_TOKEN"],
+                default=g["DefaultBotProperties"](parse_mode=g["ParseMode"].HTML),
+            )
+            await client.send_message(
+                chat_id=g["SIGNAL_CHANNEL_ID"],
+                text=text,
+                reply_to_message_id=int(message_id),
+            )
+        except Exception:
+            logging.exception("Could not publish lifecycle update for signal=%s", row["id"])
+        finally:
+            if client is not None:
+                await client.session.close()
+
     async def check_outcomes():
         """Активирует вход только после касания триггера; затем отслеживает SL/TP."""
         pool = g["_DB_POOL"]
@@ -290,7 +331,8 @@ def apply(g):
         async with pool.acquire() as conn:
             rows = await conn.fetch("""
                 SELECT id, coin, direction, entry_price, stop_loss, take_profit,
-                       status, created_at, signal_candle_time, expires_at, activated_at
+                       status, created_at, signal_candle_time, expires_at, activated_at,
+                       telegram_message_id
                 FROM signals
                 WHERE source = 'live' AND status IN ('PENDING', 'ACTIVE')
                 ORDER BY created_at
@@ -327,30 +369,41 @@ def apply(g):
                         when = datetime.datetime.fromtimestamp(candle_close_ms / 1000, datetime.timezone.utc)
                         async with pool.acquire() as conn:
                             if result:
-                                await conn.execute("""
+                                updated = await conn.execute("""
                                     UPDATE signals SET status=$1, result_r=$2, closed_at=$3,
                                         exit_reason=$4, exit_price=$5, activated_at=$3
                                     WHERE id=$6 AND status='PENDING'
                                 """, result[0], result[1], when,
                                     "STOP_LOSS" if result[0] == "LOSS" else "TAKE_PROFIT",
                                     result[2], row["id"])
+                                if updated == "UPDATE 1":
+                                    label = "🎯 ТЕЙК достигнут" if result[0] == "WIN" else "🛑 СТОП сработал"
+                                    await notify_signal_status(row, f"{label} · <b>{result[1]:+.2f}R</b>")
                                 logging.info("Pending signal entered and closed in same candle: id=%s status=%s R=%+.2f",
                                              row["id"], result[0], result[1])
                             else:
-                                await conn.execute("""
+                                updated = await conn.execute("""
                                     UPDATE signals SET status='ACTIVE', activated_at=$1
                                     WHERE id=$2 AND status='PENDING'
                                 """, when, row["id"])
+                                if updated == "UPDATE 1":
+                                    await notify_signal_status(
+                                        row, "🟢 <b>ВХОД АКТИВИРОВАН</b> · цена достигла триггерного уровня. Бот отслеживает стоп и тейк."
+                                    )
                                 logging.info("Signal entry triggered: id=%s coin=%s direction=%s",
                                              row["id"], row["coin"], row["direction"])
                         break
                     if not triggered and now >= expiry:
                         async with pool.acquire() as conn:
-                            await conn.execute("""
+                            updated = await conn.execute("""
                                 UPDATE signals SET status='CANCELLED', closed_at=NOW(),
                                     exit_reason='ENTRY_EXPIRED'
                                 WHERE id=$1 AND status='PENDING'
                             """, row["id"])
+                        if updated == "UPDATE 1":
+                            await notify_signal_status(
+                                row, "🚫 <b>СИГНАЛ ОТМЕНЁН</b> · цена не достигла уровня входа за 30 минут."
+                            )
                         logging.info("Pending signal expired: id=%s coin=%s", row["id"], row["coin"])
                     continue
 
@@ -370,13 +423,16 @@ def apply(g):
                         continue
                     when = datetime.datetime.fromtimestamp((candle["t"] + M15) / 1000, datetime.timezone.utc)
                     async with pool.acquire() as conn:
-                        await conn.execute("""
+                        updated = await conn.execute("""
                             UPDATE signals SET status=$1, result_r=$2, closed_at=$3,
                                 exit_reason=$4, exit_price=$5
                             WHERE id=$6 AND status='ACTIVE'
                         """, result[0], result[1], when,
                             "STOP_LOSS" if result[0] == "LOSS" else "TAKE_PROFIT",
                             result[2], row["id"])
+                    if updated == "UPDATE 1":
+                        label = "🎯 ТЕЙК достигнут" if result[0] == "WIN" else "🛑 СТОП сработал"
+                        await notify_signal_status(row, f"{label} · <b>{result[1]:+.2f}R</b>")
                     logging.info("Live signal closed: id=%s coin=%s status=%s R=%+.2f",
                                  row["id"], row["coin"], result[0], result[1])
                     break
@@ -563,6 +619,56 @@ def apply(g):
             return "📊 <b>Статистика</b>\n\n❌ Не удалось прочитать результаты. Подробности в логах."
 
     g["render_stats"] = render_live_stats
+
+    async def render_filter_stats():
+        pool = g.get("_DB_POOL")
+        if pool is None:
+            return "🧱 <b>Воронка фильтров</b>\n\n❌ PostgreSQL не подключён."
+        labels = {
+            "volume_below_1.2x": "Объём ниже 1.2× среднего",
+            "not_enough_h1_candles": "Недостаточно часовой истории",
+            "h1_trend_or_candle_direction": "Нет совпадения тренда 1ч и свечи",
+            "no_level_retest": "Нет подтверждённого ретеста уровня",
+            "fewer_than_2_of_3_confirmations": "Меньше 2 подтверждений RSI/MACD/POC",
+            "filters_rsi_macd_poc": "Не прошёл блок RSI/MACD/POC",
+            "stop_distance_outside_0.3_3pct": "Стоп вне диапазона 0.3–3%",
+            "filter_pass_rsi": "RSI прошёл",
+            "filter_pass_macd": "MACD прошёл",
+            "filter_pass_poc": "POC прошёл",
+        }
+        try:
+            async with pool.acquire() as conn:
+                rows = await conn.fetch("""
+                    SELECT metric, SUM(value) AS total
+                    FROM signal_filter_diagnostics
+                    WHERE created_at >= NOW() - INTERVAL '24 hours'
+                    GROUP BY metric ORDER BY total DESC
+                """)
+                by_coin = await conn.fetch("""
+                    SELECT coin, metric, SUM(value) AS total
+                    FROM signal_filter_diagnostics
+                    WHERE created_at >= NOW() - INTERVAL '24 hours'
+                      AND metric NOT LIKE 'filter_pass_%'
+                    GROUP BY coin, metric ORDER BY total DESC LIMIT 10
+                """)
+            if not rows:
+                return "🧱 <b>Воронка фильтров · 24 часа</b>\n\nПока нет записанных проверок."
+            lines = ["🧱 <b>Воронка фильтров · 24 часа</b>",
+                     "Сколько раз каждое условие остановило или подтвердило сетап:", ""]
+            for row in rows:
+                metric = str(row["metric"])
+                lines.append(f"• {labels.get(metric, metric)}: <b>{int(row['total'])}</b>")
+            lines.extend(["", "🪙 <b>Чаще всего по монетам</b>"])
+            for row in by_coin:
+                lines.append(f"{row['coin']} · {labels.get(str(row['metric']), str(row['metric']))}: {int(row['total'])}")
+            lines.extend(["", "ℹ️ Это число проверок/отказов по свечам, не количество уникальных сделок."])
+            return "\n".join(lines)[:3900]
+        except Exception:
+            g["logging"].exception("Filter funnel report failed")
+            return "🧱 <b>Воронка фильтров</b>\n\n❌ Не удалось прочитать диагностику."
+
+    g["render_filters"] = render_filter_stats
+
 
     # исправления старого бота без правки bot.py
     parse, notify, recent = g["_parse_klines"], g["notify_channel"], g["get_recent_signals"]
