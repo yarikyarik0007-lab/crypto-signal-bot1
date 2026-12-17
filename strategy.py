@@ -412,12 +412,16 @@ def apply(g):
                         # Проверяем текущую незакрытую 15м свечу: если она уже касалась входа,
                         # ждём закрытия свечи, чтобы применить stop-first к её диапазону.
                         now_ms = int(now.timestamp() * 1000)
-                        recent_payload = await g["_get_json"](
-                            f"{g['BINGX_BASE']}/openApi/swap/v2/quote/klines",
-                            {"symbol": g["BINGX_SYMBOL"][str(row["coin"]).upper()],
-                             "interval": "15m", "limit": 4},
-                        )
-                        recent_candles = g["_parse_klines"](recent_payload) if recent_payload else []
+                        try:
+                            recent_payload = await g["_get_json"](
+                                f"{g['BINGX_BASE']}/openApi/swap/v2/quote/klines",
+                                {"symbol": g["BINGX_SYMBOL"][str(row["coin"]).upper()],
+                                 "interval": "15m", "limit": 4},
+                            )
+                            recent_candles = g["_parse_klines"](recent_payload) if recent_payload else []
+                        except Exception:
+                            logging.warning("Could not check current candle for pending signal id=%s", row["id"])
+                            recent_candles = []
                         open_candle_touched = False
                         gap_candle = None
                         expiry_ms = int(expiry.timestamp() * 1000)
@@ -448,18 +452,18 @@ def apply(g):
                             continue
 
                         if not open_candle_touched:
-                            quote_payload = await g["_get_json"](
-                                f"{g['BINGX_BASE']}/openApi/swap/v2/quote/price",
-                                {"symbol": g["BINGX_SYMBOL"][str(row["coin"]).upper()]},
-                            )
                             try:
+                                quote_payload = await g["_get_json"](
+                                    f"{g['BINGX_BASE']}/openApi/swap/v2/quote/price",
+                                    {"symbol": g["BINGX_SYMBOL"][str(row["coin"]).upper()]},
+                                )
                                 current_price = float(quote_payload["data"]["price"])
                                 risk_pct = abs(float(row["entry_price"]) - float(row["stop_loss"])) / float(row["entry_price"]) * 100
                                 max_deviation = min(g.get("MAX_ENTRY_DEVIATION_PCT", 0.6), risk_pct * 0.5)
                                 quote_valid, quote_reason = quote_is_waiting_for_trigger(
                                     row["direction"], float(row["entry_price"]), current_price, max_deviation
                                 )
-                            except (TypeError, KeyError, ValueError):
+                            except Exception:
                                 quote_valid, quote_reason, current_price = True, "QUOTE_UNAVAILABLE", None
                             if not quote_valid and quote_reason == "PRICE_MOVED_TOO_FAR":
                                 async with pool.acquire() as conn:
