@@ -1,0 +1,45 @@
+"""Pure helpers for safe trigger-entry signal lifecycle."""
+from __future__ import annotations
+import math
+
+
+def quote_is_waiting_for_trigger(
+    direction: str, entry: float, current: float, max_deviation_pct: float = 0.6
+) -> tuple[bool, str]:
+    """True only while price remains on the pre-trigger side and close enough."""
+    direction = str(direction).upper()
+    entry, current, max_deviation_pct = float(entry), float(current), float(max_deviation_pct)
+    if direction not in ("LONG", "SHORT"):
+        return False, "INVALID_DIRECTION"
+    if (not all(math.isfinite(v) for v in (entry, current, max_deviation_pct))
+            or entry <= 0 or current <= 0 or max_deviation_pct < 0):
+        return False, "INVALID_QUOTE"
+    if direction == "LONG":
+        if current >= entry:
+            return False, "TRIGGER_ALREADY_CROSSED"
+        deviation = (entry - current) / entry * 100
+    else:
+        if current <= entry:
+            return False, "TRIGGER_ALREADY_CROSSED"
+        deviation = (current - entry) / entry * 100
+    if deviation > max_deviation_pct:
+        return False, "PRICE_MOVED_TOO_FAR"
+    return True, "WAITING_FOR_TRIGGER"
+
+
+def candle_triggers_entry(direction: str, entry: float, candle: dict) -> bool:
+    """Detect intrabar trigger; reject candles that gapped through the trigger."""
+    direction = str(direction).upper()
+    try:
+        entry = float(entry)
+        open_price, high, low = (float(candle[k]) for k in ("o", "h", "l"))
+    except (KeyError, TypeError, ValueError):
+        return False
+    values = (entry, open_price, high, low)
+    if (direction not in ("LONG", "SHORT")
+            or not all(math.isfinite(v) and v > 0 for v in values)
+            or low > min(open_price, high) or high < max(open_price, low)):
+        return False
+    if direction == "LONG":
+        return open_price <= entry <= high
+    return low <= entry <= open_price
