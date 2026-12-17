@@ -6,7 +6,7 @@ on:
     branches:
       - main
       - c4.2-live-signals-db
-      - research/1h-short-pullback-shadow
+      - research/1h-short-pullback-shadow-v2
 
 permissions:
   contents: read
