@@ -172,8 +172,8 @@ def apply(g):
         active_by_coin = {}
         try:
             async with pool.acquire() as conn:
-                active_rows = await conn.fetch("""SELECT coin, direction, entry_price, stop_loss, take_profit
-                    FROM signals WHERE source = 'live' AND status = 'ACTIVE'""")
+                active_rows = await conn.fetch("""SELECT coin, direction, entry_price, stop_loss, take_profit, status
+                    FROM signals WHERE source = 'live' AND status IN ('PENDING', 'ACTIVE')""")
             active_by_coin = {str(row["coin"]).upper(): dict(row) for row in active_rows}
         except Exception:
             logging.exception("Could not load active signals for market statuses")
@@ -190,7 +190,7 @@ def apply(g):
                               AND closed_at >= date_trunc('day', NOW())
                         ), 0) AS day_r,
                         COUNT(*) FILTER (
-                            WHERE status = 'ACTIVE' AND strategy_version = $1
+                            WHERE status IN ('PENDING', 'ACTIVE') AND strategy_version = $1
                         ) AS opened
                         FROM signals WHERE source = 'live'""", g["STRATEGY_VERSION"])
                 risk_state = daily_risk_snapshot(risk_row["day_r"], risk_row["opened"])
@@ -231,9 +231,11 @@ def apply(g):
                 })
                 active = active_by_coin.get(coin)
                 if active:
+                    pending = active.get("status") == "PENDING"
                     cache.update({
-                        "status": active["direction"],
+                        "status": "WAIT" if pending else active["direction"],
                         "active_signal": True,
+                        "pending_signal": pending,
                         "signal_entry": active["entry_price"],
                         "signal_sl": active["stop_loss"],
                         "signal_tp": active["take_profit"],
@@ -255,14 +257,16 @@ def apply(g):
                 if sig:
                     sig["coin"] = coin
                     sig["score"] = score_data["score"]
+                    sig["analysis"] = score_data.get("items", [])
                     # Keep a compact, immutable snapshot so retries render the same chart.
                     sig["chart_candles"] = k[-80:]
                     sig["signal_candle_time"] = k[-1]["t"]
                     signal_id = await g["save_live_signal"](sig)
                     if signal_id > 0:
                         cache.update({
-                            "status": sig["direction"],
+                            "status": "WAIT",
                             "active_signal": True,
+                            "pending_signal": True,
                             "signal_entry": sig["entry_price"],
                             "signal_sl": sig["sl_price"],
                             "signal_tp": sig["tp_price"],
@@ -272,38 +276,112 @@ def apply(g):
                             "entry_price": sig["entry_price"],
                             "stop_loss": sig["sl_price"],
                             "take_profit": sig["tp_price"],
+                            "status": "PENDING",
                         }
             except Exception:
                 logging.exception("scalp check failed: %s", coin)
 
     async def check_outcomes():
+        """Активирует вход только после касания триггера; затем отслеживает SL/TP."""
         pool = g["_DB_POOL"]
         if pool is None:
             return
+        from signal_lifecycle import candle_triggers_entry
         async with pool.acquire() as conn:
-            rows = await conn.fetch("""SELECT id, coin, direction, entry_price, stop_loss,
-                take_profit, created_at FROM signals
-                WHERE source = 'live' AND status = 'ACTIVE'""")
+            rows = await conn.fetch("""
+                SELECT id, coin, direction, entry_price, stop_loss, take_profit,
+                       status, created_at, signal_candle_time, expires_at, activated_at
+                FROM signals
+                WHERE source = 'live' AND status IN ('PENDING', 'ACTIVE')
+                ORDER BY created_at
+            """)
+        now = datetime.datetime.now(datetime.timezone.utc)
         for row in rows:
-            made = int(row["created_at"].timestamp() * 1000)
-            first = made // M15 * M15
-            if made - first > 200_000:
-                first += M15
-            for c in await closed(row["coin"], 1000):
-                if c["t"] < first:
+            try:
+                candles = await closed(row["coin"], 1000)
+                if not candles:
                     continue
-                res = outcome(row["direction"], row["entry_price"], row["stop_loss"], row["take_profit"], c)
-                if not res:
+                signal_time_ms = (
+                    int(row["signal_candle_time"])
+                    if row["signal_candle_time"] is not None
+                    else int(row["created_at"].timestamp() * 1000) // M15 * M15
+                )
+                if row["status"] == "PENDING":
+                    expiry = row["expires_at"] or (
+                        row["created_at"] + datetime.timedelta(minutes=30)
+                    )
+                    triggered = False
+                    for candle in candles:
+                        candle_close_ms = int(candle["t"]) + M15
+                        if int(candle["t"]) <= signal_time_ms:
+                            continue
+                        if candle_close_ms > int(expiry.timestamp() * 1000):
+                            continue
+                        if not candle_triggers_entry(row["direction"], float(row["entry_price"]), candle):
+                            continue
+                        triggered = True
+                        result = outcome(
+                            row["direction"], row["entry_price"], row["stop_loss"],
+                            row["take_profit"], candle
+                        )
+                        when = datetime.datetime.fromtimestamp(candle_close_ms / 1000, datetime.timezone.utc)
+                        async with pool.acquire() as conn:
+                            if result:
+                                await conn.execute("""
+                                    UPDATE signals SET status=$1, result_r=$2, closed_at=$3,
+                                        exit_reason=$4, exit_price=$5, activated_at=$3
+                                    WHERE id=$6 AND status='PENDING'
+                                """, result[0], result[1], when,
+                                    "STOP_LOSS" if result[0] == "LOSS" else "TAKE_PROFIT",
+                                    result[2], row["id"])
+                                logging.info("Pending signal entered and closed in same candle: id=%s status=%s R=%+.2f",
+                                             row["id"], result[0], result[1])
+                            else:
+                                await conn.execute("""
+                                    UPDATE signals SET status='ACTIVE', activated_at=$1
+                                    WHERE id=$2 AND status='PENDING'
+                                """, when, row["id"])
+                                logging.info("Signal entry triggered: id=%s coin=%s direction=%s",
+                                             row["id"], row["coin"], row["direction"])
+                        break
+                    if not triggered and now >= expiry:
+                        async with pool.acquire() as conn:
+                            await conn.execute("""
+                                UPDATE signals SET status='CANCELLED', closed_at=NOW(),
+                                    exit_reason='ENTRY_EXPIRED'
+                                WHERE id=$1 AND status='PENDING'
+                            """, row["id"])
+                        logging.info("Pending signal expired: id=%s coin=%s", row["id"], row["coin"])
                     continue
-                when = datetime.datetime.fromtimestamp((c["t"] + M15) / 1000, datetime.timezone.utc)
-                async with pool.acquire() as conn:
-                    await conn.execute("""UPDATE signals SET status = $1, result_r = $2,
-                        closed_at = $3, exit_reason = $4, exit_price = $5
-                        WHERE id = $6 AND status = 'ACTIVE'""",
-                        res[0], res[1], when,
-                        "STOP_LOSS" if res[0] == "LOSS" else "TAKE_PROFIT",
-                        res[2], row["id"])
-                break
+
+                start_ms = (
+                    int(row["activated_at"].timestamp() * 1000)
+                    if row["activated_at"] is not None
+                    else signal_time_ms + M15
+                )
+                for candle in candles:
+                    if int(candle["t"]) < start_ms:
+                        continue
+                    result = outcome(
+                        row["direction"], row["entry_price"], row["stop_loss"],
+                        row["take_profit"], candle
+                    )
+                    if not result:
+                        continue
+                    when = datetime.datetime.fromtimestamp((candle["t"] + M15) / 1000, datetime.timezone.utc)
+                    async with pool.acquire() as conn:
+                        await conn.execute("""
+                            UPDATE signals SET status=$1, result_r=$2, closed_at=$3,
+                                exit_reason=$4, exit_price=$5
+                            WHERE id=$6 AND status='ACTIVE'
+                        """, result[0], result[1], when,
+                            "STOP_LOSS" if result[0] == "LOSS" else "TAKE_PROFIT",
+                            result[2], row["id"])
+                    logging.info("Live signal closed: id=%s coin=%s status=%s R=%+.2f",
+                                 row["id"], row["coin"], result[0], result[1])
+                    break
+            except Exception:
+                logging.exception("Signal lifecycle monitor failed: id=%s coin=%s", row["id"], row["coin"])
 
     async def market_loop():
         refreshed = checked = last_heartbeat = 0
@@ -337,7 +415,7 @@ def apply(g):
 
     def report_all(per, st, *args):
         if not st:
-            return "🧪 <b>Бэктест по всем монетам</b>\\nСделок не было."
+            return "🧪 <b>Бэктест по всем монетам</b>\nСделок не было."
         lines = [
             "🧪 <b>Бэктест по всем 11 монетам</b>",
             "Стратегия: scalp 15m + тренд H1 · комиссия учтена",
@@ -363,13 +441,128 @@ def apply(g):
                 f"{coin_stats['total_r']:+.2f}R"
             )
         lines += ["", "⚠️ Исторический тест не гарантирует будущую доходность."]
-        return "\\n".join(lines)
+        return "\n".join(lines)
 
     g.update(STRATEGY_VERSION="v1.0-scalp15m", fetch_historical_klines=fetch,
              run_backtest=run_backtest, run_backtest_baseline=lambda *a, **kw: [],
              market_data_loop=market_loop,
              render_backtest=lambda coin, n, st: report(f"Бэктест · {coin}", st),
              render_backtest_all=report_all)
+
+    # Live performance report: 7 days, 30 days and all time.
+    async def render_live_stats():
+        pool = g.get("_DB_POOL")
+        if pool is None:
+            return "📊 <b>Статистика сигналов</b>\n\n❌ PostgreSQL не подключён."
+
+        async def period(days):
+            async with pool.acquire() as conn:
+                row = await conn.fetchrow("""
+                    SELECT
+                        COUNT(*) AS signals,
+                        COUNT(*) FILTER (WHERE status='PENDING') AS pending,
+                        COUNT(*) FILTER (WHERE status='ACTIVE') AS active,
+                        COUNT(*) FILTER (WHERE status='CANCELLED') AS cancelled,
+                        COUNT(*) FILTER (WHERE status='WIN') AS wins,
+                        COUNT(*) FILTER (WHERE status='LOSS') AS losses,
+                        COALESCE(SUM(result_r) FILTER (WHERE status IN ('WIN','LOSS')),0) AS total_r,
+                        COALESCE(SUM(result_r) FILTER (WHERE status='WIN'),0) AS gross_win,
+                        ABS(COALESCE(SUM(result_r) FILTER (WHERE status='LOSS'),0)) AS gross_loss
+                    FROM signals
+                    WHERE source='live'
+                      AND ($1::int IS NULL OR created_at >= NOW() - ($1::int * INTERVAL '1 day'))
+                """, days)
+            return dict(row)
+
+        try:
+            periods = [
+                ("📅 <b>За 7 дней</b>", await period(7)),
+                ("📅 <b>За 30 дней</b>", await period(30)),
+                ("🗂 <b>За всё время</b>", await period(None)),
+            ]
+            lines = ["📊 <b>Статистика live-сигналов</b>", ""]
+            for title, row in periods:
+                wins, losses = int(row["wins"] or 0), int(row["losses"] or 0)
+                closed_count = wins + losses
+                wr = wins / closed_count * 100 if closed_count else None
+                gross_loss = float(row["gross_loss"] or 0)
+                gross_win = float(row["gross_win"] or 0)
+                pf = gross_win / gross_loss if gross_loss > 0 else None
+                pf_text = f"{pf:.2f}" if pf is not None else ("∞" if gross_win > 0 else "н/д")
+                lines.extend([
+                    title,
+                    f"Сигналов всего: <b>{int(row['signals'] or 0)}</b>",
+                    f"⏳ Ожидают входа: {int(row['pending'] or 0)} · 🟢 В сделке: {int(row['active'] or 0)}",
+                    f"🚫 Отменено: {int(row['cancelled'] or 0)}",
+                    f"✅ Тейк: {wins} · 🛑 Стоп: {losses}",
+                    f"🎯 Win Rate: {wr:.1f}%" if wr is not None else "🎯 Win Rate: н/д (нет закрытых сделок)",
+                    f"💰 Итог: <b>{float(row['total_r'] or 0):+.2f}R</b> · PF {pf_text}",
+                    "",
+                ])
+
+            async with pool.acquire() as conn:
+                directions = await conn.fetch("""
+                    SELECT direction, COUNT(*) AS trades,
+                           COUNT(*) FILTER (WHERE status='WIN') AS wins,
+                           COUNT(*) FILTER (WHERE status='LOSS') AS losses,
+                           COALESCE(SUM(result_r),0) AS total_r
+                    FROM signals
+                    WHERE source='live' AND status IN ('WIN','LOSS')
+                    GROUP BY direction ORDER BY direction
+                """)
+                coins = await conn.fetch("""
+                    SELECT coin, COUNT(*) AS trades,
+                           COUNT(*) FILTER (WHERE status='WIN') AS wins,
+                           COUNT(*) FILTER (WHERE status='LOSS') AS losses,
+                           COALESCE(SUM(result_r),0) AS total_r
+                    FROM signals
+                    WHERE source='live' AND status IN ('WIN','LOSS')
+                    GROUP BY coin ORDER BY total_r DESC, coin
+                """)
+                buckets = await conn.fetch("""
+                    SELECT CASE
+                        WHEN score < 70 THEN '<70'
+                        WHEN score BETWEEN 70 AND 79 THEN '70–79'
+                        WHEN score BETWEEN 80 AND 89 THEN '80–89'
+                        ELSE '90–100'
+                    END AS bucket,
+                    COUNT(*) AS trades,
+                    COUNT(*) FILTER (WHERE status='WIN') AS wins,
+                    COUNT(*) FILTER (WHERE status='LOSS') AS losses,
+                    COALESCE(AVG(result_r),0) AS avg_r,
+                    COALESCE(SUM(result_r),0) AS total_r
+                    FROM signals
+                    WHERE source='live' AND status IN ('WIN','LOSS') AND score IS NOT NULL
+                    GROUP BY 1 ORDER BY MIN(score)
+                """)
+            lines.append("🧭 <b>По направлениям · всё время</b>")
+            for row in directions:
+                count = int(row["wins"] or 0) + int(row["losses"] or 0)
+                wr = int(row["wins"] or 0) / count * 100 if count else 0
+                lines.append(f"{row['direction']}: {count} · WR {wr:.1f}% · {float(row['total_r']):+.2f}R")
+            lines.extend(["", "🪙 <b>По монетам · всё время</b>"])
+            for row in coins:
+                count = int(row["trades"] or 0)
+                wins = int(row["wins"] or 0)
+                wr = wins / count * 100 if count else 0
+                lines.append(f"{row['coin']}: {count} · WR {wr:.1f}% · {float(row['total_r']):+.2f}R")
+            lines.extend(["", "⭐ <b>По оценке условий · всё время</b>"])
+            for row in buckets:
+                count = int(row["trades"] or 0)
+                wins = int(row["wins"] or 0)
+                wr = wins / count * 100 if count else 0
+                lines.append(f"{row['bucket']}: {count} · WR {wr:.1f}% · avg {float(row['avg_r']):+.2f}R")
+            lines.extend([
+                "", "ℹ️ R считается только по фактически активированным и закрытым сигналам; отмены не входят в Win Rate и итоговый R.",
+                "Комиссия и проскальзывание учитываются по текущей модели бота. Это статистика сигналов, не доходность счёта.",
+                "Оценка 0–100 — совпадение условий, не вероятность прибыли.",
+            ])
+            return "\n".join(lines)[:3900]
+        except Exception:
+            g["logging"].exception("Live stats report failed")
+            return "📊 <b>Статистика</b>\n\n❌ Не удалось прочитать результаты. Подробности в логах."
+
+    g["render_stats"] = render_live_stats
 
     # исправления старого бота без правки bot.py
     parse, notify, recent = g["_parse_klines"], g["notify_channel"], g["get_recent_signals"]
@@ -413,14 +606,15 @@ def apply(g):
                 )
             ]])
             stamp = "свеча сигнала"
+            side_ru = "ЛОНГ 🟢" if direction == "LONG" else "ШОРТ 🔴"
             caption = (
                 f"📊 <b>{coin}/USDT · 15м</b>\n"
-                f"{direction} · {stamp}\n"
-                f"🟡 Entry: <code>{entry:.8g}</code>\n"
-                f"🔴 SL: <code>{stop:.8g}</code>\n"
-                f"🟢 TP: <code>{take:.8g}</code>\n"
-                "<i>График построен по тем же закрытым свечам BingX, что использовала стратегия. "
-                "Это не скриншот сайта TradingView.</i>"
+                f"{side_ru} · свеча сигнала\n"
+                f"📍 Вход: <code>{entry:.8g}</code>\n"
+                f"🛑 Стоп: <code>{stop:.8g}</code>\n"
+                f"🎯 Тейк: <code>{take:.8g}</code>\n"
+                "<i>График построен по закрытым свечам BingX, использованным стратегией. "
+                "Это не скриншот TradingView.</i>"
             )
             chart_bot = g["Bot"](
                 token=g["BOT_TOKEN"],
