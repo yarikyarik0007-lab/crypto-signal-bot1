@@ -1,9 +1,7 @@
 name: Research backtest snapshot
 
 on:
-  push:
-    branches:
-      - research/backtest-gap-execution
+  workflow_dispatch:
 
 permissions:
   contents: read
