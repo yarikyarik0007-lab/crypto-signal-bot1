@@ -30,6 +30,14 @@ MIN_CANDLES = 9000
 MAX_CANDLES = 9500
 WARMUP = 400
 
+# Small predeclared candidate set. Holdout is evaluated only for a candidate
+# that passes the train + validation gate; it is never used for selection.
+RESEARCH_CANDIDATES = [
+    {"name": "short_only", "allowed_directions": ["SHORT"], "min_score": None},
+    {"name": "short_score80", "allowed_directions": ["SHORT"], "min_score": 80},
+    {"name": "short_score90", "allowed_directions": ["SHORT"], "min_score": 90},
+]
+
 
 async def resilient_get_json(url: str, params: dict):
     """Retry transient public-market-data errors without touching production code."""
@@ -197,12 +205,12 @@ def chronological_windows(candles: list[dict]):
     ]
 
 
-def run_window(candles: list[dict], start: int, end: int) -> list[dict]:
+def run_window(candles: list[dict], start: int, end: int, **filters) -> list[dict]:
     warmup_start = 0 if start == 0 else max(0, start - WARMUP)
     segment = candles[warmup_start:end]
     if len(segment) <= WARMUP:
         return []
-    all_trades = bot.run_backtest(segment)
+    all_trades = bot.run_backtest(segment, **filters)
     start_time = int(candles[start]["t"])
     end_time = int(candles[end]["t"]) if end < len(candles) else None
     return [
@@ -226,6 +234,15 @@ async def main():
     snapshot: dict[str, list[dict]] = {}
     per_coin: dict[str, dict] = {}
     window_trades: dict[str, list[dict]] = {name: [] for name in ("train", "validation", "holdout")}
+    candidate_trades = {
+        candidate["name"]: {"train": [], "validation": []}
+        for candidate in RESEARCH_CANDIDATES
+    }
+    candidate_per_coin = {
+        candidate["name"]: {"train": {}, "validation": {}}
+        for candidate in RESEARCH_CANDIDATES
+    }
+    window_days: dict[str, float] = {}
     now_ms = int(time.time() * 1000)
 
     async with aiohttp.ClientSession() as session:
@@ -251,11 +268,28 @@ async def main():
             periods = {}
             for name, start, end in chronological_windows(candles):
                 period_days = (candles[end - 1]["t"] - candles[start]["t"] + M15_MS) / 86_400_000
+                window_days.setdefault(name, period_days)
                 trades = run_window(candles, start, end)
                 for trade in trades:
                     trade_with_coin = dict(trade, coin=coin)
                     window_trades[name].append(trade_with_coin)
                 periods[name] = trade_metrics(trades, period_days=period_days)
+
+                # Candidate search is restricted to train + validation.
+                # No candidate reads or scores against holdout before selection.
+                if name in ("train", "validation"):
+                    for candidate in RESEARCH_CANDIDATES:
+                        filters = {
+                            key: value for key, value in candidate.items()
+                            if key in ("allowed_directions", "min_score") and value is not None
+                        }
+                        candidate_coin_trades = run_window(candles, start, end, **filters)
+                        candidate_per_coin[candidate["name"]][name][coin] = trade_metrics(
+                            candidate_coin_trades, period_days=period_days
+                        )
+                        candidate_trades[candidate["name"]][name].extend(
+                            dict(trade, coin=coin) for trade in candidate_coin_trades
+                        )
             per_coin[coin] = {
                 "candles": len(candles),
                 "first_candle_utc": dt.datetime.fromtimestamp(candles[0]["t"] / 1000, dt.timezone.utc).isoformat(),
@@ -268,6 +302,73 @@ async def main():
     tested = sum(1 for row in per_coin.values() if row["status"] == "tested")
     if tested < 8:
         raise RuntimeError(f"Only {tested}/11 coins had enough history; refusing to present an incomplete cross-market test.")
+
+    def pf_value(metrics):
+        value = metrics.get("profit_factor")
+        if value == "infinity":
+            return float("inf")
+        return float(value) if isinstance(value, (int, float)) else 0.0
+
+    candidate_report = {}
+    qualifying = []
+    for candidate in RESEARCH_CANDIDATES:
+        name = candidate["name"]
+        train_metrics = trade_metrics(candidate_trades[name]["train"], period_days=window_days.get("train"))
+        validation_metrics = trade_metrics(candidate_trades[name]["validation"], period_days=window_days.get("validation"))
+        candidate_report[name] = {
+            "filters": {
+                "allowed_directions": candidate["allowed_directions"],
+                "min_score": candidate["min_score"],
+            },
+            "train": train_metrics,
+            "validation": validation_metrics,
+            "validation_by_coin": candidate_per_coin[name]["validation"],
+        }
+        passes = (
+            train_metrics["trades"] >= 60
+            and validation_metrics["trades"] >= 30
+            and train_metrics["total_r"] > 0
+            and validation_metrics["total_r"] > 0
+            and pf_value(train_metrics) >= 1.05
+            and pf_value(validation_metrics) >= 1.05
+            and 1.5 <= (train_metrics["trades_per_day"] or 0) <= 3.5
+            and 1.5 <= (validation_metrics["trades_per_day"] or 0) <= 3.5
+        )
+        candidate_report[name]["passes_pre_registered_gate"] = passes
+        if passes:
+            qualifying.append((name, validation_metrics))
+
+    selected_candidate = None
+    selected_holdout = None
+    selected_holdout_by_coin = {}
+    if qualifying:
+        selected_candidate, _ = max(
+            qualifying,
+            key=lambda item: (
+                pf_value(item[1]),
+                item[1]["total_r"],
+                -abs((item[1]["trades_per_day"] or 0) - 2.5),
+            ),
+        )
+        selected_config = next(c for c in RESEARCH_CANDIDATES if c["name"] == selected_candidate)
+        selected_filters = {
+            key: value for key, value in selected_config.items()
+            if key in ("allowed_directions", "min_score") and value is not None
+        }
+        selected_holdout_trades = []
+        for coin in bot.COINS:
+            candles = snapshot[coin]
+            if len(candles) < MIN_CANDLES:
+                continue
+            _, start, end = chronological_windows(candles)[2]
+            coin_trades = run_window(candles, start, end, **selected_filters)
+            selected_holdout_by_coin[coin] = trade_metrics(
+                coin_trades, period_days=window_days.get("holdout")
+            )
+            selected_holdout_trades.extend(dict(trade, coin=coin) for trade in coin_trades)
+        selected_holdout = trade_metrics(
+            selected_holdout_trades, period_days=window_days.get("holdout")
+        )
 
     results = {
         "created_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -285,14 +386,26 @@ async def main():
             "take_gap": "target price; no price improvement",
             "round_trip_fee_rate": 0.0012,
         },
-        "note": "Cross-coin R sums are descriptive only, not a portfolio backtest; simultaneous positions and shared capital are not modeled. No parameter tuning was performed.",
+        "note": "Cross-coin R sums are descriptive only, not a portfolio backtest; simultaneous positions and shared capital are not modeled. Candidate set was predeclared; selection uses train + validation only. Holdout is scored only for the single selected candidate, if any.",
+        "candidate_selection_gate": {
+            "train_and_validation_pf_min": 1.05,
+            "train_and_validation_total_r_must_be_positive": True,
+            "train_min_trades": 60,
+            "validation_min_trades": 30,
+            "train_and_validation_signals_per_day_range": [1.5, 3.5],
+            "target_signals_per_day": [2, 3],
+            "holdout_used_for_selection": False,
+        },
+        "candidate_search": candidate_report,
+        "selected_candidate": selected_candidate,
+        "selected_candidate_holdout": selected_holdout,
+        "selected_candidate_holdout_by_coin": selected_holdout_by_coin,
         "per_coin": per_coin,
         "periods": {
             name: {
                 "sum_r_non_portfolio": trade_metrics(
                     trades,
-                    period_days=(snapshot[next(iter(snapshot))][-1]["t"] - snapshot[next(iter(snapshot))][0]["t"] + M15_MS) / 86_400_000
-                    * (0.60 if name == "train" else 0.20)
+                    period_days=window_days.get(name)
                 )["total_r"],
                 "combined_descriptive_metrics": trade_metrics(
                     trades,
