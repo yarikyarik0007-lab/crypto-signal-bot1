@@ -51,3 +51,19 @@ async def ensure_signal_lifecycle_schema(conn) -> None:
     await conn.execute("ALTER TABLE signals ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ")
     await conn.execute("ALTER TABLE signals ADD COLUMN IF NOT EXISTS activated_at TIMESTAMPTZ")
     await conn.execute("ALTER TABLE signals ADD COLUMN IF NOT EXISTS telegram_message_id BIGINT")
+
+
+def candle_touched_trigger(direction: str, entry: float, candle: dict) -> bool:
+    """Detect any high/low touch after signal creation, including a gap through entry."""
+    direction = str(direction).upper()
+    try:
+        entry = float(entry)
+        high = float(candle["h"])
+        low = float(candle["l"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if direction not in ("LONG", "SHORT") or not all(
+        math.isfinite(v) and v > 0 for v in (entry, high, low)
+    ):
+        return False
+    return high >= entry if direction == "LONG" else low <= entry
