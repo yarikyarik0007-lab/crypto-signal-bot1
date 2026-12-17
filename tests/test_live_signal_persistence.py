@@ -30,7 +30,7 @@ class FakeConnection:
         self.fetchval_calls.append((query, args))
         if "pg_advisory_xact_lock" in query:
             return None
-        if "status = 'ACTIVE'" in query:
+        if "status IN ('PENDING', 'ACTIVE')" in query:
             return self.existing
         if "INTERVAL '4 hours'" in query:
             return self.cooling
@@ -71,6 +71,7 @@ VALID_SHORT = {
     "rr": 2.0,
     "regime": "TREND_DOWN",
     "reason": "unit-test",
+    "signal_candle_time": 1797530400000,
 }
 
 
@@ -88,7 +89,7 @@ class LiveSignalPersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, 42)
         self.assertEqual(len(conn.fetchrow_calls), 1)
         self.assertEqual(conn.fetchrow_calls[0][1][0:2], ("BTC", "SHORT"))
-        self.assertEqual(conn.fetchrow_calls[0][1][7], "live")
+        self.assertEqual(conn.fetchrow_calls[0][1][8], "live")
 
     async def test_invalid_price_order_is_rejected_before_insert(self):
         conn = FakeConnection()
@@ -110,9 +111,9 @@ class LiveSignalPersistenceTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(bot, "_DB_POOL", FakePool(conn)):
             result = await bot.save_live_signal(VALID_SHORT, source="test")
         self.assertEqual(result, 9)
-        active_query = next(call for call in conn.fetchval_calls if "status = 'ACTIVE'" in call[0])
+        active_query = next(call for call in conn.fetchval_calls if "status IN ('PENDING', 'ACTIVE')" in call[0])
         self.assertEqual(active_query[1], ("BTC", "test"))
-        self.assertEqual(conn.fetchrow_calls[0][1][7], "test")
+        self.assertEqual(conn.fetchrow_calls[0][1][8], "test")
 
     async def test_unknown_source_is_rejected(self):
         conn = FakeConnection()
