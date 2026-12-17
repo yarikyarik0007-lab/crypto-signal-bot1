@@ -1,5 +1,5 @@
 """Скальп 15м (лонг и шорт), тренд 1ч. Запуск: python strategy.py"""
-import asyncio, datetime, logging, time
+import asyncio, datetime, html, logging, time
 from urllib.parse import quote
 
 from aiogram.types import BufferedInputFile, InlineKeyboardMarkup, InlineKeyboardButton
