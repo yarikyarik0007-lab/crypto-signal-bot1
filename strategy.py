@@ -39,7 +39,8 @@ def apply(g):
             out.setdefault(c["t"] // H1, []).append(c)
         return [v[-1]["c"] for v in out.values() if len(v) == 4]
 
-    def evaluate(k, diagnostics=None, *, min_confirmations=2, volume_multiplier=1.2):
+    def evaluate(k, diagnostics=None, *, min_confirmations=2, volume_multiplier=1.2,
+                 confirmation_profile=None):
         """k: закрытые 15м свечи, последние 400. Research parameters default to live rules."""
         if diagnostics is not None:
             diagnostics["evaluated"] = diagnostics.get("evaluated", 0) + 1
@@ -100,17 +101,28 @@ def apply(g):
         ok = [(45 <= r <= 68) if d == 1 else (32 <= r <= 55),
               (m["hist"] - mp["hist"]) * d > 0,
               abs(poc - level) <= level * 0.005]
-        if sum(ok) < min_confirmations:
-            if diagnostics is not None:
-                diagnostics["filters_rsi_macd_poc"] = diagnostics.get("filters_rsi_macd_poc", 0) + 1
-                diagnostics["filter_pass_rsi"] = diagnostics.get("filter_pass_rsi", 0) + int(ok[0])
-                diagnostics["filter_pass_macd"] = diagnostics.get("filter_pass_macd", 0) + int(ok[1])
-                diagnostics["filter_pass_poc"] = diagnostics.get("filter_pass_poc", 0) + int(ok[2])
-            return reject(f"fewer_than_{min_confirmations}_of_3_confirmations")
         if diagnostics is not None:
             diagnostics["filter_pass_rsi"] = diagnostics.get("filter_pass_rsi", 0) + int(ok[0])
             diagnostics["filter_pass_macd"] = diagnostics.get("filter_pass_macd", 0) + int(ok[1])
             diagnostics["filter_pass_poc"] = diagnostics.get("filter_pass_poc", 0) + int(ok[2])
+        confirmation_checks = {"RSI": ok[0], "MACD": ok[1], "POC": ok[2]}
+        confirmation_pairs = {
+            "RSI_MACD": ("RSI", "MACD"),
+            "RSI_POC": ("RSI", "POC"),
+            "MACD_POC": ("MACD", "POC"),
+        }
+        if confirmation_profile is not None:
+            profile = str(confirmation_profile).upper()
+            if profile not in confirmation_pairs:
+                return reject("invalid_confirmation_profile")
+            if not all(confirmation_checks[name] for name in confirmation_pairs[profile]):
+                if diagnostics is not None:
+                    diagnostics["filters_confirmation_profile"] = diagnostics.get("filters_confirmation_profile", 0) + 1
+                return reject(f"confirmation_profile_{profile.lower()}_failed")
+        elif sum(ok) < min_confirmations:
+            if diagnostics is not None:
+                diagnostics["filters_rsi_macd_poc"] = diagnostics.get("filters_rsi_macd_poc", 0) + 1
+            return reject(f"fewer_than_{min_confirmations}_of_3_confirmations")
         price, atr = s["c"], atr_(k[-100:])
         dist = max(1.2 * atr, (price - touch) * d + 0.2 * atr)
         if not 0.003 <= dist / price <= 0.03:
@@ -133,7 +145,7 @@ def apply(g):
 
     def run_backtest(k, *, allowed_directions=None, min_score=None,
                      min_confirmations=2, volume_multiplier=1.2,
-                     diagnostics=None, **_):
+                     confirmation_profile=None, diagnostics=None, **_):
         """Historical evaluator; optional research filters do not affect live signal rules."""
         if min_score is not None:
             min_score = int(min_score)
@@ -149,6 +161,7 @@ def apply(g):
                 k[i-399:i+1], diagnostics=diagnostics,
                 min_confirmations=min_confirmations,
                 volume_multiplier=volume_multiplier,
+                confirmation_profile=confirmation_profile,
             )
             if not sig:
                 i += 1
