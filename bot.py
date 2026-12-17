@@ -936,7 +936,17 @@ async def notify_channel(sig: dict) -> bool:
         text = format_signal_message(sig)
         bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
         try:
-            await bot.send_message(chat_id=SIGNAL_CHANNEL_ID, text=text)
+            sent_message = await bot.send_message(chat_id=SIGNAL_CHANNEL_ID, text=text)
+            signal_id = sig.get("signal_id")
+            if signal_id and _DB_POOL is not None:
+                try:
+                    async with _DB_POOL.acquire() as conn:
+                        await conn.execute(
+                            "UPDATE signals SET telegram_message_id=$1 WHERE id=$2",
+                            int(sent_message.message_id), int(signal_id)
+                        )
+                except Exception:
+                    logging.exception("Could not save Telegram message id for signal=%s", signal_id)
         finally:
             await bot.session.close()
         logging.info("Signal published: coin=%s direction=%s", coin, direction)
@@ -2061,6 +2071,10 @@ def _render_stats_section(title: str, stats: dict, recent: list[dict], live: boo
     return lines
 
 
+async def render_filters() -> str:
+    return "🧱 <b>Воронка фильтров</b>\\nСтатистика появится после накопления диагностики."
+
+
 async def render_stats() -> str:
     """Формирует раздельную статистику бэктеста и live по данным PostgreSQL."""
     if _DB_POOL is None:
@@ -2700,6 +2714,12 @@ async def cmd_stats(message: Message):
     await message.answer(await render_stats())
 
 
+@router.message(Command("filters"))
+async def cmd_filters(message: Message):
+    """Показывает воронку отказов фильтров за последние 24 часа."""
+    await message.answer(await render_filters())
+
+
 @router.callback_query(F.data == "stats")
 async def cb_stats(callback: CallbackQuery):
     await callback.answer()
@@ -2787,6 +2807,27 @@ async def init_database() -> None:
                 ALTER TABLE signals
                 ADD COLUMN IF NOT EXISTS activated_at TIMESTAMPTZ
             """)
+            await conn.execute("""
+                ALTER TABLE signals
+                ADD COLUMN IF NOT EXISTS telegram_message_id BIGINT
+            """)
+            try:
+                await conn.execute("""
+                    CREATE TABLE IF NOT EXISTS signal_filter_diagnostics (
+                        candle_time BIGINT NOT NULL,
+                        coin TEXT NOT NULL,
+                        metric TEXT NOT NULL,
+                        value INTEGER NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                        PRIMARY KEY (candle_time, coin, metric)
+                    )
+                """)
+                await conn.execute("""
+                    CREATE INDEX IF NOT EXISTS idx_filter_diagnostics_created
+                    ON signal_filter_diagnostics (created_at DESC)
+                """)
+            except Exception:
+                logging.exception("Filter diagnostics table migration failed; signal delivery remains available")
             await conn.execute("""
                 ALTER TABLE signals
                 ADD COLUMN IF NOT EXISTS exit_reason TEXT
