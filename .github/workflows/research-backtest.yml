@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - research/1h-short-pullback-shadow
+      - research/1h-short-pullback-shadow-v2
 
 permissions:
   contents: read
