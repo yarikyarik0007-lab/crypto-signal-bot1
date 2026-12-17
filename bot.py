@@ -17,7 +17,7 @@ from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKe
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiohttp import web
 from signal_format import format_signal_message
-from signal_lifecycle import quote_is_waiting_for_trigger
+from signal_lifecycle import ensure_signal_lifecycle_schema, quote_is_waiting_for_trigger
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
@@ -2809,22 +2809,7 @@ async def init_database() -> None:
                 ALTER TABLE signals
                 ADD COLUMN IF NOT EXISTS score SMALLINT
             """)
-            await conn.execute("""
-                ALTER TABLE signals
-                ADD COLUMN IF NOT EXISTS signal_candle_time BIGINT
-            """)
-            await conn.execute("""
-                ALTER TABLE signals
-                ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ
-            """)
-            await conn.execute("""
-                ALTER TABLE signals
-                ADD COLUMN IF NOT EXISTS activated_at TIMESTAMPTZ
-            """)
-            await conn.execute("""
-                ALTER TABLE signals
-                ADD COLUMN IF NOT EXISTS telegram_message_id BIGINT
-            """)
+            await ensure_signal_lifecycle_schema(conn)
             try:
                 await conn.execute("""
                     CREATE TABLE IF NOT EXISTS signal_filter_diagnostics (
