@@ -969,13 +969,17 @@ async def preflight_signal_delivery(signal_id: int) -> bool:
     if row is None or row["source"] != "live":
         return row is not None
     if row["status"] != "PENDING":
-        if row["status"] == "ACTIVE" and row["telegram_message_id"] is None:
+        if row["status"] in ("ACTIVE", "WIN", "LOSS") and row["telegram_message_id"] is None:
+            reason = (
+                "ENTRY_TRIGGERED_BEFORE_PUBLICATION"
+                if row["status"] == "ACTIVE" else "OUTCOME_BEFORE_PUBLICATION"
+            )
             async with _DB_POOL.acquire() as conn:
                 await conn.execute("""
-                    UPDATE signals SET status='CANCELLED', closed_at=NOW(),
-                        exit_reason='TRIGGERED_BEFORE_PUBLICATION'
-                    WHERE id=$1 AND status='ACTIVE' AND telegram_message_id IS NULL
-                """, signal_id)
+                    UPDATE signals SET status='CANCELLED', result_r=NULL, closed_at=NOW(),
+                        exit_reason=$2, exit_price=NULL
+                    WHERE id=$1 AND status=$3 AND telegram_message_id IS NULL
+                """, signal_id, reason, row["status"])
         logging.info("Signal delivery skipped: id=%s already status=%s", signal_id, row["status"])
         return False
 
