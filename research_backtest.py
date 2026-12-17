@@ -379,7 +379,7 @@ async def main():
         "source_history_note": "BingX public endpoint returned about 9629 closed M15 candles (~100 days) per symbol in the preceding pagination check; this run requests 9500.",
         "split": {"train_pct": 60, "validation_pct": 20, "holdout_pct": 20, "warmup_candles": WARMUP},
         "execution_model": {
-            "entry": "live-like trigger within 2 candles; cancel if opening gap crosses entry",
+            "entry": "live-like trigger within 2 candles; cancel on opening gap or stale quote beyond the live deviation limit",
             "entry_candle": "take-only touches ignored; stop touch counted conservatively",
             "stop_gap": "adverse candle open",
             "same_candle_stop_and_take": "stop-first",
@@ -409,8 +409,7 @@ async def main():
                 )["total_r"],
                 "combined_descriptive_metrics": trade_metrics(
                     trades,
-                    period_days=(snapshot[next(iter(snapshot))][-1]["t"] - snapshot[next(iter(snapshot))][0]["t"] + M15_MS) / 86_400_000
-                    * (0.60 if name == "train" else 0.20)
+                    period_days=window_days.get(name)
                 ),
                 "per_coin_trade_count": {
                     coin: sum(1 for t in trades if t["coin"] == coin)
