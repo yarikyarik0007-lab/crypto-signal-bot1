@@ -44,16 +44,16 @@ def test_entry_candle_stop_and_take_is_conservatively_a_loss():
 
 def test_long_entry_waits_for_trigger_on_second_candle():
     candles = [
-        {"o": 99, "h": 99.8, "l": 98.5},
-        {"o": 99.5, "h": 100.2, "l": 99.2},
+        {"o": 99, "h": 99.8, "l": 98.5, "c": 99.5},
+        {"o": 99.5, "h": 100.2, "l": 99.2, "c": 100.1},
     ]
     assert find_entry_trigger("LONG", 100, candles, 0) == 1
 
 
 def test_short_entry_waits_for_trigger_on_second_candle():
     candles = [
-        {"o": 101, "h": 101.5, "l": 100.2},
-        {"o": 100.5, "h": 100.8, "l": 99.8},
+        {"o": 101, "h": 101.5, "l": 100.2, "c": 100.5},
+        {"o": 100.5, "h": 100.8, "l": 99.8, "c": 99.9},
     ]
     assert find_entry_trigger("SHORT", 100, candles, 0) == 1
 
@@ -65,9 +65,9 @@ def test_entry_is_cancelled_when_first_candle_gaps_through():
 
 def test_entry_expires_after_two_candles_without_trigger():
     candles = [
-        {"o": 99, "h": 99.8, "l": 98.5},
-        {"o": 99.2, "h": 99.9, "l": 98.8},
-        {"o": 99.5, "h": 100.2, "l": 99.2},
+        {"o": 99, "h": 99.8, "l": 98.5, "c": 99.5},
+        {"o": 99.2, "h": 99.9, "l": 98.8, "c": 99.8},
+        {"o": 99.5, "h": 100.2, "l": 99.2, "c": 100.1},
     ]
     assert find_entry_trigger("LONG", 100, candles, 0, max_wait_candles=2) is None
 
