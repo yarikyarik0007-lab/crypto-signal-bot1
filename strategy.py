@@ -127,7 +127,8 @@ def apply(g):
                 continue
             entry_idx = find_entry_trigger(
                 sig["direction"], sig["entry_price"], k, i + 1,
-                max_wait_candles=2,  # 30 минут, как TTL live-сигнала
+                max_wait_candles=2, stop=sig["sl_price"],
+                max_deviation_pct=g.get("MAX_ENTRY_DEVIATION_PCT", 0.6),  # live TTL + stale-price guard
             )
             if entry_idx is None:
                 i += 1
