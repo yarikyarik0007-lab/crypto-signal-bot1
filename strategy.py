@@ -41,6 +41,8 @@ def apply(g):
 
     def evaluate(k, diagnostics=None, *, min_confirmations=2, volume_multiplier=1.2):
         """k: закрытые 15м свечи, последние 400. Research parameters default to live rules."""
+        if diagnostics is not None:
+            diagnostics["evaluated"] = diagnostics.get("evaluated", 0) + 1
         try:
             min_confirmations = int(min_confirmations)
             volume_multiplier = float(volume_multiplier)
@@ -114,10 +116,13 @@ def apply(g):
         if not 0.003 <= dist / price <= 0.03:
             return reject("stop_distance_outside_0.3_3pct")
         names = [n for n, v in zip(("RSI", "MACD", "POC рядом с уровнем"), ok) if v]
-        return {"direction": "LONG" if d == 1 else "SHORT", "entry_price": price,
-                "sl_price": price - d * dist, "tp_price": price + d * dist * 2, "rr": 2.0,
-                "regime": "TREND_UP" if d == 1 else "TREND_DOWN",
-                "reason": "15м отскок от уровня, объём, " + ", ".join(names)}
+        signal = {"direction": "LONG" if d == 1 else "SHORT", "entry_price": price,
+                  "sl_price": price - d * dist, "tp_price": price + d * dist * 2, "rr": 2.0,
+                  "regime": "TREND_UP" if d == 1 else "TREND_DOWN",
+                  "reason": "15м отскок от уровня, объём, " + ", ".join(names)}
+        if diagnostics is not None:
+            diagnostics["accepted_by_evaluator"] = diagnostics.get("accepted_by_evaluator", 0) + 1
+        return signal
 
     from backtest_execution import resolve_exit
 
@@ -127,7 +132,8 @@ def apply(g):
     from backtest_execution import find_entry_trigger
 
     def run_backtest(k, *, allowed_directions=None, min_score=None,
-                     min_confirmations=2, volume_multiplier=1.2, **_):
+                     min_confirmations=2, volume_multiplier=1.2,
+                     diagnostics=None, **_):
         """Historical evaluator; optional research filters do not affect live signal rules."""
         if min_score is not None:
             min_score = int(min_score)
@@ -140,18 +146,24 @@ def apply(g):
         trades, i = [], 400
         while i < len(k) - 2:
             sig = evaluate(
-                k[i-399:i+1],
+                k[i-399:i+1], diagnostics=diagnostics,
                 min_confirmations=min_confirmations,
                 volume_multiplier=volume_multiplier,
             )
             if not sig:
                 i += 1
                 continue
+            if diagnostics is not None:
+                diagnostics["signal_candidates"] = diagnostics.get("signal_candidates", 0) + 1
             if allowed is not None and sig["direction"] not in allowed:
+                if diagnostics is not None:
+                    diagnostics["research_direction_filtered"] = diagnostics.get("research_direction_filtered", 0) + 1
                 i += 1
                 continue
             score_value = g["score_at_index"](k, i)["score"]
             if min_score is not None and score_value < min_score:
+                if diagnostics is not None:
+                    diagnostics["research_score_filtered"] = diagnostics.get("research_score_filtered", 0) + 1
                 i += 1
                 continue
             entry_idx = find_entry_trigger(
@@ -160,14 +172,20 @@ def apply(g):
                 max_deviation_pct=g.get("MAX_ENTRY_DEVIATION_PCT", 0.6),  # live TTL + stale-price guard
             )
             if entry_idx is None:
+                if diagnostics is not None:
+                    diagnostics["entry_not_triggered_or_cancelled"] = diagnostics.get("entry_not_triggered_or_cancelled", 0) + 1
                 i += 1
                 continue
+            if diagnostics is not None:
+                diagnostics["entries_triggered"] = diagnostics.get("entries_triggered", 0) + 1
             for j in range(entry_idx, len(k)):
                 res = outcome(sig["direction"], sig["entry_price"], sig["sl_price"], sig["tp_price"],
                               k[j], entry_candle=(j == entry_idx))
                 if res:
                     break
             else:
+                if diagnostics is not None:
+                    diagnostics["unclosed_trade_censored"] = diagnostics.get("unclosed_trade_censored", 0) + 1
                 break                              # незакрытую сделку не считаем
             trades.append({
                 "dir": sig["direction"],
@@ -183,6 +201,8 @@ def apply(g):
                 "entry_time": k[entry_idx]["t"],
                 "exit_time": k[j]["t"],
             })
+            if diagnostics is not None:
+                diagnostics["closed_trades"] = diagnostics.get("closed_trades", 0) + 1
             i = j + COOLDOWN
         return trades
 
