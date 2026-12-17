@@ -345,8 +345,6 @@ async def main():
             qualifying.append((name, validation_metrics))
 
     selected_candidate = None
-    selected_holdout = None
-    selected_holdout_by_coin = {}
     if qualifying:
         selected_candidate, _ = max(
             qualifying,
@@ -355,25 +353,6 @@ async def main():
                 item[1]["total_r"],
                 -abs((item[1]["trades_per_day"] or 0) - 2.5),
             ),
-        )
-        selected_config = next(c for c in RESEARCH_CANDIDATES if c["name"] == selected_candidate)
-        selected_filters = {
-            key: value for key, value in selected_config.items()
-            if key in ("allowed_directions", "min_score") and value is not None
-        }
-        selected_holdout_trades = []
-        for coin in bot.COINS:
-            candles = snapshot[coin]
-            if len(candles) < MIN_CANDLES:
-                continue
-            _, start, end = chronological_windows(candles)[2]
-            coin_trades = run_window(candles, start, end, **selected_filters)
-            selected_holdout_by_coin[coin] = trade_metrics(
-                coin_trades, period_days=window_days.get("holdout")
-            )
-            selected_holdout_trades.extend(dict(trade, coin=coin) for trade in coin_trades)
-        selected_holdout = trade_metrics(
-            selected_holdout_trades, period_days=window_days.get("holdout")
         )
 
     results = {
@@ -392,7 +371,7 @@ async def main():
             "take_gap": "target price; no price improvement",
             "round_trip_fee_rate": 0.0012,
         },
-        "note": "Cross-coin R sums are descriptive only, not a portfolio backtest; simultaneous positions and shared capital are not modeled. Candidate set was predeclared; selection uses train + validation only. Holdout is scored only for the single selected candidate, if any.",
+        "note": "Cross-coin R sums are descriptive only, not a portfolio backtest; simultaneous positions and shared capital are not modeled. Candidate set was predeclared; selection uses train + validation only. Baseline holdout was already inspected during diagnosis, so no candidate is scored on that period; any selected candidate requires a future unseen holdout.",
         "candidate_selection_gate": {
             "train_and_validation_pf_min": 1.05,
             "train_and_validation_total_r_must_be_positive": True,
@@ -401,11 +380,14 @@ async def main():
             "train_and_validation_signals_per_day_range": [1.5, 3.5],
             "target_signals_per_day": [2, 3],
             "holdout_used_for_selection": False,
+            "candidate_holdout_evaluated": False,
         },
         "candidate_search": candidate_report,
         "selected_candidate": selected_candidate,
-        "selected_candidate_holdout": selected_holdout,
-        "selected_candidate_holdout_by_coin": selected_holdout_by_coin,
+        "candidate_holdout_policy": {
+            "status": "reserved_for_future_unseen_data",
+            "reason": "Baseline holdout was inspected before the candidate set was defined; do not reuse it for independent candidate confirmation.",
+        },
         "per_coin": per_coin,
         "periods": {
             name: {
