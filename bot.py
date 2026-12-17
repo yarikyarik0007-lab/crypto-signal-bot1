@@ -17,7 +17,7 @@ from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKe
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiohttp import web
 from signal_format import format_signal_message
-from signal_lifecycle import ensure_signal_lifecycle_schema, quote_is_waiting_for_trigger
+from signal_lifecycle import candle_touched_trigger, ensure_signal_lifecycle_schema, quote_is_waiting_for_trigger
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
@@ -962,7 +962,7 @@ async def preflight_signal_delivery(signal_id: int) -> bool:
         raise RuntimeError("PostgreSQL unavailable during signal preflight")
     async with _DB_POOL.acquire() as conn:
         row = await conn.fetchrow("""
-            SELECT source, status, coin, direction, entry_price, stop_loss, expires_at, created_at,
+            SELECT source, status, coin, direction, entry_price, stop_loss, signal_candle_time, expires_at, created_at,
                    telegram_message_id
             FROM signals WHERE id = $1
         """, signal_id)
@@ -1010,6 +1010,19 @@ async def preflight_signal_delivery(signal_id: int) -> bool:
     valid, reason = quote_is_waiting_for_trigger(
         str(row["direction"]), float(row["entry_price"]), current, allowed_deviation_pct
     )
+    if valid and row["signal_candle_time"] is not None:
+        recent_payload = await _get_json(
+            f"{BINGX_BASE}/openApi/swap/v2/quote/klines",
+            {"symbol": BINGX_SYMBOL[str(row["coin"]).upper()], "interval": "15m", "limit": 4},
+        )
+        recent_candles = _parse_klines(recent_payload) if recent_payload else []
+        already_touched = any(
+            int(candle["t"]) > int(row["signal_candle_time"])
+            and candle_touched_trigger(str(row["direction"]), float(row["entry_price"]), candle)
+            for candle in recent_candles
+        )
+        if already_touched:
+            valid, reason = False, "TRIGGER_ALREADY_TOUCHED"
     if not valid:
         async with _DB_POOL.acquire() as conn:
             await conn.execute("""
