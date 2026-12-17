@@ -186,8 +186,8 @@ def evaluate_short_pullback(candles, indicators, index, *, config=CANDIDATE):
     }
 
 
-def _find_short_entry(candles, start, entry, ttl):
-    for index in range(start, min(start + ttl, len(candles))):
+def _find_short_entry(candles, start, entry, ttl, end_index):
+    for index in range(start, min(start + ttl, end_index, len(candles))):
         row = candles[index]
         # If price opens below the planned entry, the market has moved away: do not chase.
         if row["o"] < entry:
@@ -219,12 +219,13 @@ def _resolve_short_exit(row, entry, stop, take, risk, *, entry_bar=False):
     return None
 
 
-def backtest_symbol(coin, candles, *, config=CANDIDATE):
+def backtest_symbol(coin, candles, *, config=CANDIDATE, start_index=WARMUP_BARS, end_index=None):
     indicators = prepare_indicators(candles)
     trades = []
-    index = WARMUP_BARS
-    last_exit = -10**9
-    while index < len(candles) - 2:
+    end_index = min(len(candles), end_index if end_index is not None else len(candles))
+    index = max(WARMUP_BARS, start_index)
+    last_exit = index - config['cooldown_bars'] - 1
+    while index < end_index - 2:
         if index - last_exit < config["cooldown_bars"]:
             index += 1
             continue
@@ -233,14 +234,14 @@ def backtest_symbol(coin, candles, *, config=CANDIDATE):
             index += 1
             continue
         entry_index = _find_short_entry(
-            candles, index + 1, signal["entry"], config["entry_ttl_bars"]
+            candles, index + 1, signal["entry"], config["entry_ttl_bars"], end_index
         )
         if entry_index is None:
             index += 1
             continue
         risk = signal["stop"] - signal["entry"]
         exit_result = None
-        for exit_index in range(entry_index, len(candles)):
+        for exit_index in range(entry_index, end_index):
             result = _resolve_short_exit(
                 candles[exit_index], signal["entry"], signal["stop"], signal["take"],
                 risk, entry_bar=(exit_index == entry_index),
@@ -301,30 +302,39 @@ def chronological_split(candles):
 
 
 def candidate_report(snapshot, *, config=CANDIDATE):
-    all_trades = []
     per_coin = {}
     split_by_coin = {}
+    train_trades = []
+    validation_trades = []
     train_days = validation_days = None
+
     for coin, rows in snapshot.items():
         hourly = aggregate_closed_1h(rows)
         if len(hourly) < WARMUP_BARS + 100:
             continue
         train_end, validation_end = chronological_split(hourly)
-        trades = backtest_symbol(coin, hourly, config=config)
-        all_trades.extend(trades)
+        train_rows = backtest_symbol(
+            coin, hourly, config=config, start_index=WARMUP_BARS, end_index=train_end
+        )
+        validation_rows = backtest_symbol(
+            coin, hourly, config=config, start_index=train_end, end_index=validation_end
+        )
+        train_trades.extend(train_rows)
+        validation_trades.extend(validation_rows)
+
         first = hourly[0]["t"]
         train_days_coin = (hourly[train_end - 1]["t"] + H1_MS - first) / 86_400_000
-        validation_days_coin = (hourly[validation_end - 1]["t"] - hourly[train_end]["t"] + H1_MS) / 86_400_000
+        validation_days_coin = (
+            hourly[validation_end - 1]["t"] - hourly[train_end]["t"] + H1_MS
+        ) / 86_400_000
         train_days = train_days_coin if train_days is None else min(train_days, train_days_coin)
-        validation_days = validation_days_coin if validation_days is None else min(validation_days, validation_days_coin)
-        train_trades = [row for row in trades if row["entry_time"] < hourly[train_end]["t"]]
-        validation_trades = [
-            row for row in trades
-            if hourly[train_end]["t"] <= row["entry_time"] < hourly[validation_end]["t"]
-        ]
+        validation_days = (
+            validation_days_coin if validation_days is None
+            else min(validation_days, validation_days_coin)
+        )
         split_by_coin[coin] = {
-            "train": metrics(train_trades, train_days_coin),
-            "validation": metrics(validation_trades, validation_days_coin),
+            "train": metrics(train_rows, train_days_coin),
+            "validation": metrics(validation_rows, validation_days_coin),
         }
         per_coin[coin] = {
             "closed_1h_candles": len(hourly),
@@ -333,24 +343,11 @@ def candidate_report(snapshot, *, config=CANDIDATE):
         }
 
     if len(per_coin) < 8:
-        raise RuntimeError(f"Only {len(per_coin)} symbols have sufficient complete 1h candles; need at least 8.")
-    first_hour = min(row["first_hour_utc_ms"] for row in per_coin.values())
-    # All selected symbols share the same 15m snapshot horizon; periods are approximated from BTC-equivalent windows.
-    train_end_time = min(
-        rows[int(len(aggregate_closed_1h(snapshot[coin])) * 0.6)]["t"]
-        for coin, rows in ((coin, aggregate_closed_1h(snapshot[coin])) for coin in per_coin)
-    )
-    validation_end_time = min(
-        rows[int(len(rows) * 0.8)]["t"]
-        for coin in per_coin
-        for rows in [aggregate_closed_1h(snapshot[coin])]
-    )
-    train_trades = [row for row in all_trades if row["entry_time"] < train_end_time]
-    validation_trades = [
-        row for row in all_trades
-        if train_end_time <= row["entry_time"] < validation_end_time
-    ]
-    report = {
+        raise RuntimeError(
+            f"Only {len(per_coin)} symbols have sufficient complete 1h candles; need at least 8."
+        )
+
+    return {
         "candidate": dict(config),
         "symbols_tested": sorted(per_coin),
         "train": metrics(train_trades, train_days or 1.0),
@@ -370,7 +367,6 @@ def candidate_report(snapshot, *, config=CANDIDATE):
             "round_trip_cost_rate": config["fee_rate_round_trip"],
             "cooldown": "16 closed 1h candles after exit per coin",
             "portfolio_note": "R sums and drawdown are trade-sequence diagnostics, not portfolio returns; simultaneous correlated positions and shared capital are not modeled.",
-            "selection_note": "Candidate parameters are frozen; train/validation are descriptive; holdout is not scored.",
+            "selection_note": "Candidate parameters are frozen; each period is simulated independently with only prior indicator history; holdout is not scored.",
         },
     }
-    return report
