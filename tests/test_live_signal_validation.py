@@ -29,7 +29,7 @@ class FakeConnection:
 
     async def fetchval(self, query, *args):
         self.calls.append(("fetchval", query, args))
-        if "status = 'ACTIVE'" in query:
+        if "status IN ('PENDING', 'ACTIVE')" in query:
             return self.active_id
         return self.cooldown_id
 
@@ -64,7 +64,7 @@ def valid_signal(direction="SHORT"):
         return {
             "coin": "BTC", "direction": "SHORT",
             "entry_price": 100.0, "sl_price": 101.0, "tp_price": 98.0,
-            "rr": 2.0, "regime": "TEST", "reason": "unit test",
+            "rr": 2.0, "regime": "TEST", "reason": "unit test", "signal_candle_time": 1797530400000,
         }
     return {
         "coin": "ETH", "direction": "LONG",
@@ -86,7 +86,7 @@ class LiveSignalValidationTests(unittest.TestCase):
         self.assertEqual(result, 123)
         insert = next(call for call in conn.calls if call[0] == "fetchrow")
         self.assertIn("INSERT INTO signals", insert[1])
-        self.assertEqual(insert[2][7], "test")
+        self.assertEqual(insert[2][8], "test")
 
     def test_valid_long_is_saved(self):
         conn = FakeConnection(inserted_id=456)
