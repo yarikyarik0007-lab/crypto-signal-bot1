@@ -78,7 +78,7 @@ def format_signal_message(sig: dict) -> str:
         "", "⚠️ Плечо и размер позиции бот не задаёт. Рассчитывайте риск отдельно; сигнал не гарантирует прибыль.",
         "", "<i>Оценка отражает совпадение критериев стратегии, а не вероятность выигрыша.</i>",
     ])
-    message = "\\n".join(lines)
+    message = "\n".join(lines)
     if sig.get("reason") == "TESTSIGNAL":
-        message = "🧪 <b>ТЕСТОВЫЙ СИГНАЛ — НЕ ТОРГОВАТЬ</b>\\n\\n" + message
+        message = "🧪 <b>ТЕСТОВЫЙ СИГНАЛ — НЕ ТОРГОВАТЬ</b>\n\n" + message
     return message
