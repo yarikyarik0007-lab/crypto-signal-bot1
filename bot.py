@@ -962,12 +962,20 @@ async def preflight_signal_delivery(signal_id: int) -> bool:
         raise RuntimeError("PostgreSQL unavailable during signal preflight")
     async with _DB_POOL.acquire() as conn:
         row = await conn.fetchrow("""
-            SELECT source, status, coin, direction, entry_price, expires_at, created_at
+            SELECT source, status, coin, direction, entry_price, expires_at, created_at,
+                   telegram_message_id
             FROM signals WHERE id = $1
         """, signal_id)
     if row is None or row["source"] != "live":
         return row is not None
     if row["status"] != "PENDING":
+        if row["status"] == "ACTIVE" and row["telegram_message_id"] is None:
+            async with _DB_POOL.acquire() as conn:
+                await conn.execute("""
+                    UPDATE signals SET status='CANCELLED', closed_at=NOW(),
+                        exit_reason='TRIGGERED_BEFORE_PUBLICATION'
+                    WHERE id=$1 AND status='ACTIVE' AND telegram_message_id IS NULL
+                """, signal_id)
         logging.info("Signal delivery skipped: id=%s already status=%s", signal_id, row["status"])
         return False
 
