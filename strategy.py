@@ -39,8 +39,16 @@ def apply(g):
             out.setdefault(c["t"] // H1, []).append(c)
         return [v[-1]["c"] for v in out.values() if len(v) == 4]
 
-    def evaluate(k, diagnostics=None):
-        """k: закрытые 15м свечи, последние 400. Диагностика не меняет торговые условия."""
+    def evaluate(k, diagnostics=None, *, min_confirmations=2, volume_multiplier=1.2):
+        """k: закрытые 15м свечи, последние 400. Research parameters default to live rules."""
+        try:
+            min_confirmations = int(min_confirmations)
+            volume_multiplier = float(volume_multiplier)
+            if min_confirmations not in (1, 2, 3) or not 0 < volume_multiplier <= 5:
+                return None
+        except (TypeError, ValueError, OverflowError):
+            return None
+
         def reject(reason):
             if diagnostics is not None:
                 diagnostics[reason] = diagnostics.get(reason, 0) + 1
@@ -48,7 +56,7 @@ def apply(g):
 
         s, prev = k[-1], k[-61:-3]
         avg = sum(c["v"] for c in k[-21:-1]) / 20
-        if not avg or s["v"] < avg * 1.2:
+        if not avg or s["v"] < avg * volume_multiplier:
             return reject("volume_below_1.2x")
         h1 = hours(k)
         if len(h1) < 50:
@@ -90,7 +98,7 @@ def apply(g):
         ok = [(45 <= r <= 68) if d == 1 else (32 <= r <= 55),
               (m["hist"] - mp["hist"]) * d > 0,
               abs(poc - level) <= level * 0.005]
-        if sum(ok) < 2:
+        if sum(ok) < min_confirmations:
             if diagnostics is not None:
                 diagnostics["filters_rsi_macd_poc"] = diagnostics.get("filters_rsi_macd_poc", 0) + 1
                 diagnostics["filter_pass_rsi"] = diagnostics.get("filter_pass_rsi", 0) + int(ok[0])
@@ -118,7 +126,8 @@ def apply(g):
 
     from backtest_execution import find_entry_trigger
 
-    def run_backtest(k, *, allowed_directions=None, min_score=None, **_):
+    def run_backtest(k, *, allowed_directions=None, min_score=None,
+                     min_confirmations=2, volume_multiplier=1.2, **_):
         """Historical evaluator; optional research filters do not affect live signal rules."""
         if min_score is not None:
             min_score = int(min_score)
@@ -130,7 +139,11 @@ def apply(g):
             allowed = None if allowed_directions is None else {str(x).upper() for x in allowed_directions}
         trades, i = [], 400
         while i < len(k) - 2:
-            sig = evaluate(k[i-399:i+1])
+            sig = evaluate(
+                k[i-399:i+1],
+                min_confirmations=min_confirmations,
+                volume_multiplier=volume_multiplier,
+            )
             if not sig:
                 i += 1
                 continue
