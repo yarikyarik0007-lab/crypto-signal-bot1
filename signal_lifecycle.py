@@ -43,3 +43,11 @@ def candle_triggers_entry(direction: str, entry: float, candle: dict) -> bool:
     if direction == "LONG":
         return open_price <= entry <= high
     return low <= entry <= open_price
+
+
+async def ensure_signal_lifecycle_schema(conn) -> None:
+    """Idempotent PostgreSQL migration for pending-entry signal tracking."""
+    await conn.execute("ALTER TABLE signals ADD COLUMN IF NOT EXISTS signal_candle_time BIGINT")
+    await conn.execute("ALTER TABLE signals ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ")
+    await conn.execute("ALTER TABLE signals ADD COLUMN IF NOT EXISTS activated_at TIMESTAMPTZ")
+    await conn.execute("ALTER TABLE signals ADD COLUMN IF NOT EXISTS telegram_message_id BIGINT")
