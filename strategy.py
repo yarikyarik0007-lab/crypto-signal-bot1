@@ -520,6 +520,10 @@ def apply(g):
                         COUNT(*) FILTER (WHERE status='PENDING') AS pending,
                         COUNT(*) FILTER (WHERE status='ACTIVE') AS active,
                         COUNT(*) FILTER (WHERE status='CANCELLED') AS cancelled,
+                        COUNT(*) FILTER (WHERE status='CANCELLED' AND exit_reason IN
+                            ('ENTRY_EXPIRED', 'ENTRY_EXPIRED_BEFORE_PUBLICATION')) AS expired,
+                        COUNT(*) FILTER (WHERE status='CANCELLED' AND exit_reason NOT IN
+                            ('ENTRY_EXPIRED', 'ENTRY_EXPIRED_BEFORE_PUBLICATION')) AS stale,
                         COUNT(*) FILTER (WHERE status='WIN') AS wins,
                         COUNT(*) FILTER (WHERE status='LOSS') AS losses,
                         COALESCE(SUM(result_r) FILTER (WHERE status IN ('WIN','LOSS')),0) AS total_r,
@@ -550,10 +554,11 @@ def apply(g):
                     title,
                     f"Сигналов всего: <b>{int(row['signals'] or 0)}</b>",
                     f"⏳ Ожидают входа: {int(row['pending'] or 0)} · 🟢 Уровень входа достигнут: {int(row['active'] or 0)}",
-                    f"🚫 Отменено: {int(row['cancelled'] or 0)}",
+                    f"🚫 Отменено: {int(row['cancelled'] or 0)} (цена ушла: {int(row['stale'] or 0)} · срок истёк: {int(row['expired'] or 0)})",
                     f"✅ Тейк: {wins} · 🛑 Стоп: {losses}",
                     f"🎯 Win Rate: {wr:.1f}%" if wr is not None else "🎯 Win Rate: н/д (нет закрытых сделок)",
-                    f"💰 Итог: <b>{float(row['total_r'] or 0):+.2f}R</b> · PF {pf_text}",
+                    f"💰 Итог: <b>{float(row['total_r'] or 0):+.2f}R</b> · среднее {float(row['total_r'] or 0) / closed_count:+.2f}R" if closed_count else "💰 Итог: +0.00R · среднее н/д",
+                    f"📐 Profit Factor: {pf_text}",
                     "",
                 ])
 
