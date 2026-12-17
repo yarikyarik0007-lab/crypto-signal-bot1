@@ -113,8 +113,8 @@ def apply(g):
 
     from backtest_execution import resolve_exit
 
-    def outcome(direction, entry, stop, take, c):
-        return resolve_exit(direction, entry, stop, take, c, fee_rate=FEE)
+    def outcome(direction, entry, stop, take, c, *, entry_candle=False):
+        return resolve_exit(direction, entry, stop, take, c, fee_rate=FEE, entry_candle=entry_candle)
 
     from backtest_execution import find_entry_trigger
 
@@ -133,7 +133,8 @@ def apply(g):
                 i += 1
                 continue
             for j in range(entry_idx, len(k)):
-                res = outcome(sig["direction"], sig["entry_price"], sig["sl_price"], sig["tp_price"], k[j])
+                res = outcome(sig["direction"], sig["entry_price"], sig["sl_price"], sig["tp_price"],
+                              k[j], entry_candle=(j == entry_idx))
                 if res:
                     break
             else:
@@ -385,7 +386,7 @@ def apply(g):
                         triggered = True
                         result = outcome(
                             row["direction"], row["entry_price"], row["stop_loss"],
-                            row["take_profit"], candle
+                            row["take_profit"], candle, entry_candle=True
                         )
                         when = datetime.datetime.fromtimestamp(candle_close_ms / 1000, datetime.timezone.utc)
                         async with pool.acquire() as conn:
