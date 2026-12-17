@@ -2,6 +2,9 @@ name: Historical filter funnel
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - research/1h-short-pullback-shadow
 
 permissions:
   contents: read
