@@ -1,4 +1,4 @@
-from backtest_execution import resolve_exit
+from backtest_execution import find_entry_trigger, resolve_exit
 
 
 def test_long_stop_gap_fills_at_adverse_open():
@@ -30,7 +30,16 @@ def test_invalid_candle_or_price_order_fails_closed():
     assert resolve_exit("LONG", 100, 99, 102, {"o": 100, "h": 98, "l": 97}) is None
 
 
-from backtest_execution import find_entry_trigger
+def test_entry_candle_take_only_is_not_counted_as_a_win_long():
+    assert resolve_exit("LONG", 100, 99, 102, {"o": 99.5, "h": 103, "l": 99.2}, entry_candle=True) is None
+
+
+def test_entry_candle_take_only_is_not_counted_as_a_win_short():
+    assert resolve_exit("SHORT", 100, 101, 98, {"o": 100.5, "h": 100.8, "l": 97}, entry_candle=True) is None
+
+
+def test_entry_candle_stop_and_take_is_conservatively_a_loss():
+    assert resolve_exit("LONG", 100, 99, 102, {"o": 99.5, "h": 103, "l": 98}, entry_candle=True) == ("LOSS", -1.12, 99.0)
 
 
 def test_long_entry_waits_for_trigger_on_second_candle():
