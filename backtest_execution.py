@@ -74,18 +74,33 @@ def resolve_exit(direction, entry, stop, take, candle, *, fee_rate=0.0012, entry
     return status, net_r, exit_price
 
 
-def find_entry_trigger(direction, entry, candles, start_index, *, max_wait_candles=2):
-    """Find a live-like trigger within the 30m window; cancel on a gap through."""
-    from signal_lifecycle import candle_gapped_through_entry, candle_triggers_entry
+def find_entry_trigger(direction, entry, candles, start_index, *, max_wait_candles=2,
+                       stop=None, max_deviation_pct=0.6):
+    """Find a live-like trigger within 30m, respecting gap and stale-price cancellation."""
+    from signal_lifecycle import (
+        candle_gapped_through_entry, candle_triggers_entry,
+        quote_is_waiting_for_trigger,
+    )
 
     try:
         start_index = int(start_index)
         max_wait_candles = int(max_wait_candles)
         entry = float(entry)
+        max_deviation_pct = float(max_deviation_pct)
+        if stop is not None:
+            stop = float(stop)
     except (TypeError, ValueError, OverflowError):
         return None
-    if start_index < 0 or max_wait_candles <= 0 or not math.isfinite(entry) or entry <= 0:
+    values = (entry, max_deviation_pct) if stop is None else (entry, max_deviation_pct, stop)
+    if (start_index < 0 or max_wait_candles <= 0
+            or not all(math.isfinite(v) for v in values)
+            or entry <= 0 or max_deviation_pct < 0):
         return None
+    if stop is not None:
+        risk_pct = abs(entry - stop) / entry * 100
+        if risk_pct <= 0:
+            return None
+        max_deviation_pct = min(max_deviation_pct, risk_pct * 0.5)
 
     for index in range(start_index, min(start_index + max_wait_candles, len(candles))):
         candle = candles[index]
@@ -93,4 +108,14 @@ def find_entry_trigger(direction, entry, candles, start_index, *, max_wait_candl
             return None
         if candle_triggers_entry(direction, entry, candle):
             return index
+        # The live monitor periodically cancels stale pending entries. Check
+        # both the candle open and close as observable quote snapshots.
+        for quote in (candle.get("o"), candle.get("c")):
+            if quote is None:
+                return None
+            waiting, reason = quote_is_waiting_for_trigger(
+                direction, entry, quote, max_deviation_pct
+            )
+            if not waiting and reason == "PRICE_MOVED_TOO_FAR":
+                return None
     return None
