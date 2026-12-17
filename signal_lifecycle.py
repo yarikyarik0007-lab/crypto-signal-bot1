@@ -67,3 +67,18 @@ def candle_touched_trigger(direction: str, entry: float, candle: dict) -> bool:
     ):
         return False
     return high >= entry if direction == "LONG" else low <= entry
+
+
+def candle_gapped_through_entry(direction: str, entry: float, candle: dict) -> bool:
+    """Return true when a candle opens beyond the trigger, so chasing is avoided."""
+    direction = str(direction).upper()
+    try:
+        entry = float(entry)
+        open_price = float(candle["o"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if direction not in ("LONG", "SHORT") or not all(
+        math.isfinite(v) and v > 0 for v in (entry, open_price)
+    ):
+        return False
+    return open_price > entry if direction == "LONG" else open_price < entry
