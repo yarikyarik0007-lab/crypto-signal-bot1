@@ -328,7 +328,10 @@ def apply(g):
         pool = g["_DB_POOL"]
         if pool is None:
             return
-        from signal_lifecycle import (candle_gapped_through_entry, candle_touched_trigger,\n                                      candle_triggers_entry, quote_is_waiting_for_trigger)
+        from signal_lifecycle import (
+            candle_gapped_through_entry, candle_touched_trigger,
+            candle_triggers_entry, quote_is_waiting_for_trigger,
+        )
         async with pool.acquire() as conn:
             rows = await conn.fetch("""
                 SELECT id, coin, direction, entry_price, stop_loss, take_profit,
