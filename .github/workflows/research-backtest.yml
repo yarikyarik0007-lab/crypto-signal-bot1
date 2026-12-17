@@ -23,12 +23,15 @@ jobs:
           pip install -r requirements.txt
       - name: Run 100-day historical filter funnel
         run: python research_backtest.py --candles 9500 --diagnostics-only --output backtest-results.json --snapshot backtest-candles.json.gz
+      - name: Run isolated 1h short-pullback candidate (train/validation only)
+        run: python research_1h_backtest.py --snapshot backtest-candles.json.gz --output backtest-1h-results.json
       - name: Upload immutable results and candle snapshot
         uses: actions/upload-artifact@v4
         with:
           name: research-backtest-${{ github.sha }}
           path: |
             backtest-results.json
+            backtest-1h-results.json
             backtest-candles.json.gz
           if-no-files-found: error
           retention-days: 30
