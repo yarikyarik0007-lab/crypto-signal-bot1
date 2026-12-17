@@ -28,3 +28,36 @@ def test_no_exit_when_neither_level_is_touched():
 def test_invalid_candle_or_price_order_fails_closed():
     assert resolve_exit("LONG", 100, 102, 99, {"o": 100, "h": 101, "l": 98}) is None
     assert resolve_exit("LONG", 100, 99, 102, {"o": 100, "h": 98, "l": 97}) is None
+
+
+from backtest_execution import find_entry_trigger
+
+
+def test_long_entry_waits_for_trigger_on_second_candle():
+    candles = [
+        {"o": 99, "h": 99.8, "l": 98.5},
+        {"o": 99.5, "h": 100.2, "l": 99.2},
+    ]
+    assert find_entry_trigger("LONG", 100, candles, 0) == 1
+
+
+def test_short_entry_waits_for_trigger_on_second_candle():
+    candles = [
+        {"o": 101, "h": 101.5, "l": 100.2},
+        {"o": 100.5, "h": 100.8, "l": 99.8},
+    ]
+    assert find_entry_trigger("SHORT", 100, candles, 0) == 1
+
+
+def test_entry_is_cancelled_when_first_candle_gaps_through():
+    candles = [{"o": 101, "h": 102, "l": 99}]
+    assert find_entry_trigger("LONG", 100, candles, 0) is None
+
+
+def test_entry_expires_after_two_candles_without_trigger():
+    candles = [
+        {"o": 99, "h": 99.8, "l": 98.5},
+        {"o": 99.2, "h": 99.9, "l": 98.8},
+        {"o": 99.5, "h": 100.2, "l": 99.2},
+    ]
+    assert find_entry_trigger("LONG", 100, candles, 0, max_wait_candles=2) is None
