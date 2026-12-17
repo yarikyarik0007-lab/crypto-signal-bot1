@@ -26,8 +26,8 @@ from strategy import apply as apply_strategy
 
 
 M15_MS = 15 * 60 * 1000
-MIN_CANDLES = 12000
-MAX_CANDLES = 17500
+MIN_CANDLES = 9000
+MAX_CANDLES = 9500
 WARMUP = 400
 
 
@@ -61,7 +61,7 @@ async def resilient_get_json(url: str, params: dict):
 
 
 async def fetch_research_history(symbol: str, target: int) -> list[dict]:
-    """Research-only paginator: fetch up to ~6 months without changing bot.py."""
+    """Research-only paginator: fetch the longest public BingX M15 history available without changing bot.py."""
     all_by_time: dict[int, dict] = {}
     end_time = None
     max_pages = (target + 499) // 500 + 2
@@ -275,6 +275,7 @@ async def main():
         "timeframe": "15m",
         "candle_count_requested": args.candles,
         "approx_history_days": round((args.candles * 15) / (60 * 24), 1),
+        "source_history_note": "BingX public endpoint returned about 9629 closed M15 candles (~100 days) per symbol in the preceding pagination check; this run requests 9500.",
         "split": {"train_pct": 60, "validation_pct": 20, "holdout_pct": 20, "warmup_candles": WARMUP},
         "execution_model": {
             "entry": "live-like trigger within 2 candles; cancel if opening gap crosses entry",
