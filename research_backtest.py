@@ -231,12 +231,12 @@ def chronological_windows(candles: list[dict]):
     ]
 
 
-def run_window(candles: list[dict], start: int, end: int, **filters) -> list[dict]:
+def run_window(candles: list[dict], start: int, end: int, *, diagnostics=None, **filters) -> list[dict]:
     warmup_start = 0 if start == 0 else max(0, start - WARMUP)
     segment = candles[warmup_start:end]
     if len(segment) <= WARMUP:
         return []
-    all_trades = bot.run_backtest(segment, **filters)
+    all_trades = bot.run_backtest(segment, diagnostics=diagnostics, **filters)
     start_time = int(candles[start]["t"])
     end_time = int(candles[end]["t"]) if end < len(candles) else None
     return [
@@ -251,6 +251,7 @@ async def main():
     parser.add_argument("--candles", type=int, default=5000)
     parser.add_argument("--output", default="backtest-results.json")
     parser.add_argument("--snapshot", default="backtest-candles.json.gz")
+    parser.add_argument("--diagnostics-only", action="store_true")
     args = parser.parse_args()
 
     if args.candles < MIN_CANDLES or args.candles > MAX_CANDLES:
@@ -269,6 +270,10 @@ async def main():
         for candidate in RESEARCH_CANDIDATES
     }
     window_days: dict[str, float] = {}
+    per_coin_diagnostics: dict[str, dict] = {}
+    period_diagnostics: dict[str, dict] = {
+        name: {} for name in ("train", "validation", "holdout")
+    }
     now_ms = int(time.time() * 1000)
 
     async with aiohttp.ClientSession() as session:
@@ -292,10 +297,15 @@ async def main():
                 continue
 
             periods = {}
+            per_coin_diagnostics[coin] = {}
             for name, start, end in chronological_windows(candles):
                 period_days = (candles[end - 1]["t"] - candles[start]["t"] + M15_MS) / 86_400_000
                 window_days.setdefault(name, period_days)
-                trades = run_window(candles, start, end)
+                diagnostics = {}
+                trades = run_window(candles, start, end, diagnostics=diagnostics)
+                per_coin_diagnostics[coin][name] = diagnostics
+                for key, value in diagnostics.items():
+                    period_diagnostics[name][key] = period_diagnostics[name].get(key, 0) + value
                 for trade in trades:
                     trade_with_coin = dict(trade, coin=coin)
                     window_trades[name].append(trade_with_coin)
@@ -303,7 +313,7 @@ async def main():
 
                 # Candidate search is restricted to train + validation.
                 # No candidate reads or scores against holdout before selection.
-                if name in ("train", "validation"):
+                if name in ("train", "validation") and not args.diagnostics_only:
                     for candidate in RESEARCH_CANDIDATES:
                         filters = {
                             key: value for key, value in candidate.items()
@@ -331,7 +341,7 @@ async def main():
 
     candidate_report = {}
     qualifying = []
-    for candidate in RESEARCH_CANDIDATES:
+    for candidate in (RESEARCH_CANDIDATES if not args.diagnostics_only else []):
         name = candidate["name"]
         train_metrics = trade_metrics(candidate_trades[name]["train"], period_days=window_days.get("train"))
         validation_metrics = trade_metrics(candidate_trades[name]["validation"], period_days=window_days.get("validation"))
@@ -367,6 +377,7 @@ async def main():
         "strategy_version": bot.STRATEGY_VERSION,
         "timeframe": "15m",
         "candle_count_requested": args.candles,
+        "diagnostics_only": args.diagnostics_only,
         "approx_history_days": round((args.candles * 15) / (60 * 24), 1),
         "source_history_note": "BingX public endpoint returned about 9629 closed M15 candles (~100 days) per symbol in the preceding pagination check; this run requests 9500.",
         "split": {"train_pct": 60, "validation_pct": 20, "holdout_pct": 20, "warmup_candles": WARMUP},
@@ -391,6 +402,31 @@ async def main():
         },
         "candidate_search": candidate_report,
         "selected_candidate": selected_candidate,
+        "filter_diagnostics": {
+            "by_period": {
+                name: {
+                    "counts": counts,
+                    "accepted_rate_pct": round(
+                        counts.get("accepted_by_evaluator", 0) / counts.get("evaluated", 1) * 100, 2
+                    ) if counts.get("evaluated") else None,
+                    "rejection_rate_pct": {
+                        key: round(value / counts["evaluated"] * 100, 2)
+                        for key, value in counts.items()
+                        if counts.get("evaluated")
+                        and key not in {
+                            "evaluated", "accepted_by_evaluator", "signal_candidates",
+                            "entry_not_triggered_or_cancelled", "entries_triggered",
+                            "unclosed_trade_censored", "closed_trades",
+                            "research_direction_filtered", "research_score_filtered",
+                            "filters_rsi_macd_poc",
+                        }
+                        and not key.startswith("filter_pass_")
+                    },
+                }
+                for name, counts in period_diagnostics.items()
+            },
+            "per_coin": per_coin_diagnostics,
+        },
         "candidate_holdout_policy": {
             "status": "reserved_for_future_unseen_data",
             "reason": "Baseline holdout was inspected before the candidate set was defined; do not reuse it for independent candidate confirmation.",
