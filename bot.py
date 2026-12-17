@@ -16,6 +16,7 @@ from aiogram.filters import Command, CommandStart
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiohttp import web
+from signal_format import format_signal_message
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
@@ -878,6 +879,7 @@ async def save_live_signal(sig: dict, source: str = "live") -> int:
                     "regime": regime,
                     "reason": reason,
                     "score": score,
+                    "analysis": sig.get("analysis") or [],
                     # Snapshot of the exact closed candles used to generate the signal.
                     "chart_candles": sig.get("chart_candles"),
                     "signal_candle_time": sig.get("signal_candle_time"),
@@ -919,25 +921,7 @@ async def notify_channel(sig: dict) -> bool:
             raise ValueError("invalid LONG entry/SL/TP relationship")
         bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
         try:
-            test_prefix = (
-                "🧪 <b>ТЕСТОВЫЙ СИГНАЛ (не торговать) 🧪</b>\n\n"
-                if sig.get("reason") == "TESTSIGNAL" else ""
-            )
-            score_line = (
-                f"Балл условий: <b>{int(sig['score'])}/100</b>\n"
-                if sig.get("score") is not None else ""
-            )
-            text = test_prefix + (
-                f"📣 <b>CRYPTO SIGNAL · {coin}</b>\n\n"
-                f"Направление: <b>{direction}</b>\n"
-                f"Entry: <code>{entry:.8g}</code>\n"
-                f"SL: <code>{sl:.8g}</code>\n"
-                f"TP: <code>{tp:.8g}</code>\n"
-                f"RR: <b>1:{rr:.2f}</b>\n"
-                f"Режим: <b>{regime}</b>\n"
-                f"{score_line}"
-                "<i>Балл — совпадение условий, не вероятность прибыли.</i>"
-            )
+            text = format_signal_message(sig)
             await bot.send_message(chat_id=SIGNAL_CHANNEL_ID, text=text)
         finally:
             await bot.session.close()
