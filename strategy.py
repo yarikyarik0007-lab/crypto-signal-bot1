@@ -111,16 +111,10 @@ def apply(g):
                 "regime": "TREND_UP" if d == 1 else "TREND_DOWN",
                 "reason": "15м отскок от уровня, объём, " + ", ".join(names)}
 
+    from backtest_execution import resolve_exit
+
     def outcome(direction, entry, stop, take, c):
-        d = 1 if direction == "LONG" else -1
-        hit_sl = c["l"] <= stop if d == 1 else c["h"] >= stop
-        hit_tp = c["h"] >= take if d == 1 else c["l"] <= take
-        if not (hit_sl or hit_tp):
-            return None
-        risk = abs(entry - stop)
-        gross = -1.0 if hit_sl else abs(take - entry) / risk   # обе в свече: стоп
-        r = round(gross - FEE * entry / risk, 2)
-        return ("LOSS" if hit_sl else "WIN"), r, (stop if hit_sl else take)
+        return resolve_exit(direction, entry, stop, take, c, fee_rate=FEE)
 
     def run_backtest(k, **_):
         trades, i = [], 400
