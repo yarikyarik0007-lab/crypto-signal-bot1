@@ -416,11 +416,11 @@ def apply(g):
             stamp = "свеча сигнала"
             side_ru = "ЛОНГ 🟢" if direction == "LONG" else "ШОРТ 🔴"
             caption = (
-                f"📊 <b>{coin}/USDT · 15м</b>\\n"
-                f"{side_ru} · свеча сигнала\\n"
-                f"📍 Вход: <code>{entry:.8g}</code>\\n"
-                f"🛑 Стоп: <code>{stop:.8g}</code>\\n"
-                f"🎯 Тейк: <code>{take:.8g}</code>\\n"
+                f"📊 <b>{coin}/USDT · 15м</b>\n"
+                f"{side_ru} · свеча сигнала\n"
+                f"📍 Вход: <code>{entry:.8g}</code>\n"
+                f"🛑 Стоп: <code>{stop:.8g}</code>\n"
+                f"🎯 Тейк: <code>{take:.8g}</code>\n"
                 "<i>График построен по закрытым свечам BingX, использованным стратегией. "
                 "Это не скриншот TradingView.</i>"
             )
