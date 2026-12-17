@@ -261,6 +261,7 @@ def apply(g):
                             (last_open, coin, str(metric), int(value))
                             for metric, value in diagnostics.items()
                             if isinstance(value, (int, float))
+                            and metric != "filters_rsi_macd_poc"
                         ]
                         if diagnostic_rows:
                             async with pool.acquire() as conn:
