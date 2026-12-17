@@ -165,7 +165,7 @@ def apply(g):
         h1 = hours(k)
         if len(h1) < 50:
             return reject("not_enough_h1_candles")
-        h1_closes = [x["c"] for x in h1]
+        h1_closes = h1
         h1_fast = ema(h1_closes, 20)
         h1_slow = ema(h1_closes, 50)
         h1_fast_prev = ema(h1_closes[:-1], 20)
