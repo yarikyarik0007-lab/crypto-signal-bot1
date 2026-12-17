@@ -328,7 +328,7 @@ def apply(g):
         pool = g["_DB_POOL"]
         if pool is None:
             return
-        from signal_lifecycle import candle_gapped_through_entry, candle_triggers_entry
+        from signal_lifecycle import (candle_gapped_through_entry, candle_touched_trigger,\n                                      candle_triggers_entry, quote_is_waiting_for_trigger)
         async with pool.acquire() as conn:
             rows = await conn.fetch("""
                 SELECT id, coin, direction, entry_price, stop_loss, take_profit,
@@ -408,18 +408,84 @@ def apply(g):
                                 logging.info("Signal entry triggered: id=%s coin=%s direction=%s",
                                              row["id"], row["coin"], row["direction"])
                         break
-                    if not triggered and now >= expiry:
-                        async with pool.acquire() as conn:
-                            updated = await conn.execute("""
-                                UPDATE signals SET status='CANCELLED', closed_at=NOW(),
-                                    exit_reason='ENTRY_EXPIRED'
-                                WHERE id=$1 AND status='PENDING'
-                            """, row["id"])
-                        if updated == "UPDATE 1":
-                            await notify_signal_status(
-                                row, "🚫 <b>СИГНАЛ ОТМЕНЁН</b> · цена не достигла уровня входа за 30 минут."
+                    if not triggered:
+                        # Проверяем текущую незакрытую 15м свечу: если она уже касалась входа,
+                        # ждём закрытия свечи, чтобы применить stop-first к её диапазону.
+                        now_ms = int(now.timestamp() * 1000)
+                        recent_payload = await g["_get_json"](
+                            f"{g['BINGX_BASE']}/openApi/swap/v2/quote/klines",
+                            {"symbol": g["BINGX_SYMBOL"][str(row["coin"]).upper()],
+                             "interval": "15m", "limit": 4},
+                        )
+                        recent_candles = g["_parse_klines"](recent_payload) if recent_payload else []
+                        open_candle_touched = False
+                        gap_candle = None
+                        expiry_ms = int(expiry.timestamp() * 1000)
+                        for recent_candle in recent_candles:
+                            if int(recent_candle["t"]) <= signal_time_ms:
+                                continue
+                            if int(recent_candle["t"]) + M15 <= now_ms:
+                                continue
+                            if int(recent_candle["t"]) >= expiry_ms:
+                                continue
+                            if candle_gapped_through_entry(row["direction"], float(row["entry_price"]), recent_candle):
+                                gap_candle = recent_candle
+                                break
+                            if candle_touched_trigger(row["direction"], float(row["entry_price"]), recent_candle):
+                                open_candle_touched = True
+
+                        if gap_candle is not None:
+                            async with pool.acquire() as conn:
+                                updated = await conn.execute("""
+                                    UPDATE signals SET status='CANCELLED', closed_at=NOW(),
+                                        exit_reason='ENTRY_GAP_THROUGH', exit_price=$2
+                                    WHERE id=$1 AND status='PENDING'
+                                """, row["id"], float(gap_candle["o"]))
+                            if updated == "UPDATE 1":
+                                await notify_signal_status(
+                                    row, "🚫 <b>СИГНАЛ ОТМЕНЁН</b> · цена открылась за уровнем входа. Не догоняй рынок."
+                                )
+                            continue
+
+                        if not open_candle_touched:
+                            quote_payload = await g["_get_json"](
+                                f"{g['BINGX_BASE']}/openApi/swap/v2/quote/price",
+                                {"symbol": g["BINGX_SYMBOL"][str(row["coin"]).upper()]},
                             )
-                        logging.info("Pending signal expired: id=%s coin=%s", row["id"], row["coin"])
+                            try:
+                                current_price = float(quote_payload["data"]["price"])
+                                risk_pct = abs(float(row["entry_price"]) - float(row["stop_loss"])) / float(row["entry_price"]) * 100
+                                max_deviation = min(g.get("MAX_ENTRY_DEVIATION_PCT", 0.6), risk_pct * 0.5)
+                                quote_valid, quote_reason = quote_is_waiting_for_trigger(
+                                    row["direction"], float(row["entry_price"]), current_price, max_deviation
+                                )
+                            except (TypeError, KeyError, ValueError):
+                                quote_valid, quote_reason, current_price = True, "QUOTE_UNAVAILABLE", None
+                            if not quote_valid and quote_reason == "PRICE_MOVED_TOO_FAR":
+                                async with pool.acquire() as conn:
+                                    updated = await conn.execute("""
+                                        UPDATE signals SET status='CANCELLED', closed_at=NOW(),
+                                            exit_reason=$2, exit_price=$3
+                                        WHERE id=$1 AND status='PENDING'
+                                    """, row["id"], quote_reason, current_price)
+                                if updated == "UPDATE 1":
+                                    await notify_signal_status(
+                                        row, "🚫 <b>СИГНАЛ ОТМЕНЁН</b> · цена ушла слишком далеко от входа. Не догоняй рынок."
+                                    )
+                                continue
+
+                        if now >= expiry and not open_candle_touched:
+                            async with pool.acquire() as conn:
+                                updated = await conn.execute("""
+                                    UPDATE signals SET status='CANCELLED', closed_at=NOW(),
+                                        exit_reason='ENTRY_EXPIRED'
+                                    WHERE id=$1 AND status='PENDING'
+                                """, row["id"])
+                            if updated == "UPDATE 1":
+                                await notify_signal_status(
+                                    row, "🚫 <b>СИГНАЛ ОТМЕНЁН</b> · цена не достигла уровня входа за 30 минут."
+                                )
+                            logging.info("Pending signal expired: id=%s coin=%s", row["id"], row["coin"])
                     continue
 
                 start_ms = (
