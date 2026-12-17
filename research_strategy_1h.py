@@ -323,7 +323,7 @@ def candidate_report(snapshot, *, config=CANDIDATE):
         validation_trades.extend(validation_rows)
 
         first = hourly[0]["t"]
-        train_days_coin = (hourly[train_end - 1]["t"] + H1_MS - first) / 86_400_000
+        train_days_coin = (hourly[train_end - 1]["t"] - hourly[WARMUP_BARS]["t"] + H1_MS) / 86_400_000
         validation_days_coin = (
             hourly[validation_end - 1]["t"] - hourly[train_end]["t"] + H1_MS
         ) / 86_400_000
