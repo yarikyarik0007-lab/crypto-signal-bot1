@@ -700,7 +700,7 @@ def apply(g):
             lines = [
                 f"📊 <b>СТАТИСТИКА БОТА · {html.escape(str(version))}</b>",
                 "",
-                "🔴 <b>РЕАЛЬНЫЕ СДЕЛКИ · LIVE</b>",
+                "📡 <b>СИГНАЛЫ LIVE · РЕЗУЛЬТАТ ПО СВЕЧАМ</b>",
                 f"• Закрыто: <b>{closed_count}</b> · активных: <b>{int(all_live['active'] or 0)}</b> · ждут входа: <b>{int(all_live['pending'] or 0)}</b>",
                 f"• Отменено: <b>{int(all_live['cancelled'] or 0)}</b> (цена ушла: {int(all_live['stale'] or 0)} · срок истёк: {int(all_live['expired'] or 0)})",
                 f"• Прибыльных: <b>{live_wr:.1f}%</b>" if live_wr is not None else "• Прибыльных: н/д — нет закрытых сделок",
