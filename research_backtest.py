@@ -33,12 +33,14 @@ WARMUP = 400
 # Small predeclared candidate set. Holdout is evaluated only for a candidate
 # that passes the train + validation gate; it is never used for selection.
 RESEARCH_CANDIDATES = [
-    {"name": "short_rsi_macd", "allowed_directions": ["SHORT"], "min_score": None,
-     "min_confirmations": 2, "volume_multiplier": 1.2, "confirmation_profile": "RSI_MACD"},
-    {"name": "short_rsi_poc", "allowed_directions": ["SHORT"], "min_score": None,
-     "min_confirmations": 2, "volume_multiplier": 1.2, "confirmation_profile": "RSI_POC"},
-    {"name": "short_macd_poc", "allowed_directions": ["SHORT"], "min_score": None,
-     "min_confirmations": 2, "volume_multiplier": 1.2, "confirmation_profile": "MACD_POC"},
+    {"name": "ema_pullback_all", "strategy_variant": "ema_pullback",
+     "allowed_directions": None, "min_score": None, "min_confirmations": 2, "volume_multiplier": 1.2},
+    {"name": "ema_pullback_short", "strategy_variant": "ema_pullback",
+     "allowed_directions": ["SHORT"], "min_score": None, "min_confirmations": 2, "volume_multiplier": 1.2},
+    {"name": "ema_pullback_all_vol15", "strategy_variant": "ema_pullback",
+     "allowed_directions": None, "min_score": None, "min_confirmations": 2, "volume_multiplier": 1.5},
+    {"name": "ema_pullback_short_vol15", "strategy_variant": "ema_pullback",
+     "allowed_directions": ["SHORT"], "min_score": None, "min_confirmations": 2, "volume_multiplier": 1.5},
 ]
 
 
@@ -315,7 +317,7 @@ async def main():
                     for candidate in RESEARCH_CANDIDATES:
                         filters = {
                             key: value for key, value in candidate.items()
-                            if key in ("allowed_directions", "min_score", "min_confirmations", "volume_multiplier", "confirmation_profile") and value is not None
+                            if key in ("allowed_directions", "min_score", "min_confirmations", "volume_multiplier", "confirmation_profile", "strategy_variant") and value is not None
                         }
                         candidate_coin_trades = run_window(candles, start, end, **filters)
                         candidate_per_coin[candidate["name"]][name][coin] = trade_metrics(
@@ -349,7 +351,8 @@ async def main():
                 "min_score": candidate["min_score"],
                 "min_confirmations": candidate["min_confirmations"],
                 "volume_multiplier": candidate["volume_multiplier"],
-                "confirmation_profile": candidate["confirmation_profile"],
+                "confirmation_profile": candidate.get("confirmation_profile"),
+                "strategy_variant": candidate["strategy_variant"],
             },
             "train": train_metrics,
             "validation": validation_metrics,
