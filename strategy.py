@@ -118,11 +118,24 @@ def apply(g):
 
     from backtest_execution import find_entry_trigger
 
-    def run_backtest(k, **_):
+    def run_backtest(k, *, allowed_directions=None, min_score=None, **_):
+        """Historical evaluator; optional research filters do not affect live signal rules."""
+        if min_score is not None:
+            min_score = int(min_score)
+            if not 0 <= min_score <= 100:
+                raise ValueError("min_score must be between 0 and 100")
+        allowed = None if allowed_directions is None else {str(x).upper() for x in allowed_directions}
         trades, i = [], 400
         while i < len(k) - 2:
             sig = evaluate(k[i-399:i+1])
             if not sig:
+                i += 1
+                continue
+            if allowed is not None and sig["direction"] not in allowed:
+                i += 1
+                continue
+            score_value = g["score_at_index"](k, i)["score"]
+            if min_score is not None and score_value < min_score:
                 i += 1
                 continue
             entry_idx = find_entry_trigger(
@@ -140,7 +153,6 @@ def apply(g):
                     break
             else:
                 break                              # незакрытую сделку не считаем
-            score_value = g["score_at_index"](k, i)["score"]
             trades.append({
                 "dir": sig["direction"],
                 "score": score_value,
