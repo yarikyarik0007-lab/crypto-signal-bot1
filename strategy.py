@@ -255,6 +255,7 @@ def apply(g):
                 if sig:
                     sig["coin"] = coin
                     sig["score"] = score_data["score"]
+                    sig["analysis"] = score_data.get("items", [])
                     # Keep a compact, immutable snapshot so retries render the same chart.
                     sig["chart_candles"] = k[-80:]
                     sig["signal_candle_time"] = k[-1]["t"]
@@ -413,14 +414,15 @@ def apply(g):
                 )
             ]])
             stamp = "свеча сигнала"
+            side_ru = "ЛОНГ 🟢" if direction == "LONG" else "ШОРТ 🔴"
             caption = (
-                f"📊 <b>{coin}/USDT · 15м</b>\n"
-                f"{direction} · {stamp}\n"
-                f"🟡 Entry: <code>{entry:.8g}</code>\n"
-                f"🔴 SL: <code>{stop:.8g}</code>\n"
-                f"🟢 TP: <code>{take:.8g}</code>\n"
-                "<i>График построен по тем же закрытым свечам BingX, что использовала стратегия. "
-                "Это не скриншот сайта TradingView.</i>"
+                f"📊 <b>{coin}/USDT · 15м</b>\\n"
+                f"{side_ru} · свеча сигнала\\n"
+                f"📍 Вход: <code>{entry:.8g}</code>\\n"
+                f"🛑 Стоп: <code>{stop:.8g}</code>\\n"
+                f"🎯 Тейк: <code>{take:.8g}</code>\\n"
+                "<i>График построен по закрытым свечам BingX, использованным стратегией. "
+                "Это не скриншот TradingView.</i>"
             )
             chart_bot = g["Bot"](
                 token=g["BOT_TOKEN"],
