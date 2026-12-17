@@ -525,7 +525,7 @@ def apply(g):
         pool = g.get("_DB_POOL")
         version = g.get("STRATEGY_VERSION", "unknown")
         if pool is None:
-            return "📊 <b>Статистика стратегии</b>\\n\\n❌ PostgreSQL не подключён."
+            return "📊 <b>Статистика стратегии</b>\n\n❌ PostgreSQL не подключён."
 
         async def live_period(days):
             async with pool.acquire() as conn:
@@ -706,10 +706,10 @@ def apply(g):
                 "Оценка 0–100 — совпадение критериев стратегии, а не вероятность прибыли.",
                 "⚠️ Исторический тест в минусе — стратегия пока не доказала устойчивую доходность. Автоторговлю не включать.",
             ])
-            return "\\n".join(lines)[:3900]
+            return "\n".join(lines)[:3900]
         except Exception:
             g["logging"].exception("Strategy stats report failed")
-            return "📊 <b>Статистика</b>\\n\\n❌ Не удалось прочитать результаты. Подробности в логах."
+            return "📊 <b>Статистика</b>\n\n❌ Не удалось прочитать результаты. Подробности в логах."
 
     g["render_stats"] = render_live_stats
 
