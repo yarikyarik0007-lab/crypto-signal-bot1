@@ -2,7 +2,7 @@ name: Telegram chart preview checks
 
 on:
   pull_request:
-    branches: [main, research/telegram-chart-preview]
+    branches: [main, research/telegram-chart-preview, research/signal-journal-stats]
     paths:
       - "bot.py"
       - "strategy.py"
