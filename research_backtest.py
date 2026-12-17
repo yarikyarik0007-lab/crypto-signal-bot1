@@ -194,6 +194,27 @@ def trade_metrics(trades: list[dict], *, period_days: float | None = None) -> di
     }
 
 
+def pf_value(metrics: dict) -> float:
+    value = metrics.get("profit_factor")
+    if value == "infinity":
+        return float("inf")
+    return float(value) if isinstance(value, (int, float)) else 0.0
+
+
+def candidate_passes_gate(train_metrics: dict, validation_metrics: dict) -> bool:
+    """Pre-registered model-selection gate; deliberately does not accept holdout metrics."""
+    return (
+        train_metrics.get("trades", 0) >= 60
+        and validation_metrics.get("trades", 0) >= 30
+        and train_metrics.get("total_r", 0) > 0
+        and validation_metrics.get("total_r", 0) > 0
+        and pf_value(train_metrics) >= 1.05
+        and pf_value(validation_metrics) >= 1.05
+        and 1.5 <= (train_metrics.get("trades_per_day") or 0) <= 3.5
+        and 1.5 <= (validation_metrics.get("trades_per_day") or 0) <= 3.5
+    )
+
+
 def chronological_windows(candles: list[dict]):
     n = len(candles)
     train_end = int(n * 0.60)
@@ -303,12 +324,6 @@ async def main():
     if tested < 8:
         raise RuntimeError(f"Only {tested}/11 coins had enough history; refusing to present an incomplete cross-market test.")
 
-    def pf_value(metrics):
-        value = metrics.get("profit_factor")
-        if value == "infinity":
-            return float("inf")
-        return float(value) if isinstance(value, (int, float)) else 0.0
-
     candidate_report = {}
     qualifying = []
     for candidate in RESEARCH_CANDIDATES:
@@ -324,16 +339,7 @@ async def main():
             "validation": validation_metrics,
             "validation_by_coin": candidate_per_coin[name]["validation"],
         }
-        passes = (
-            train_metrics["trades"] >= 60
-            and validation_metrics["trades"] >= 30
-            and train_metrics["total_r"] > 0
-            and validation_metrics["total_r"] > 0
-            and pf_value(train_metrics) >= 1.05
-            and pf_value(validation_metrics) >= 1.05
-            and 1.5 <= (train_metrics["trades_per_day"] or 0) <= 3.5
-            and 1.5 <= (validation_metrics["trades_per_day"] or 0) <= 3.5
-        )
+        passes = candidate_passes_gate(train_metrics, validation_metrics)
         candidate_report[name]["passes_pre_registered_gate"] = passes
         if passes:
             qualifying.append((name, validation_metrics))
