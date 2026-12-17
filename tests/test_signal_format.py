@@ -16,6 +16,7 @@ def test_long_message_has_correct_percentages_and_trigger_order():
     assert "Объём: 1.90× от среднего" in message
     assert "MACD: пока нет подтверждения" in message
     assert "Buy Stop-Market" in message
+    assert "бот сам сделки не открывает" in message
     assert "не вероятность выигрыша" in message
 
 
