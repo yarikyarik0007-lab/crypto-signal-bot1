@@ -124,7 +124,10 @@ def apply(g):
             min_score = int(min_score)
             if not 0 <= min_score <= 100:
                 raise ValueError("min_score must be between 0 and 100")
-        allowed = None if allowed_directions is None else {str(x).upper() for x in allowed_directions}
+        if isinstance(allowed_directions, str):
+            allowed = {allowed_directions.upper()}
+        else:
+            allowed = None if allowed_directions is None else {str(x).upper() for x in allowed_directions}
         trades, i = [], 400
         while i < len(k) - 2:
             sig = evaluate(k[i-399:i+1])
