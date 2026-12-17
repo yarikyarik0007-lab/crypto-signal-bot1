@@ -4,13 +4,18 @@ from __future__ import annotations
 import math
 
 
-def resolve_exit(direction, entry, stop, take, candle, *, fee_rate=0.0012):
-    """Return (WIN|LOSS, net_R, exit_price), or None when neither level is hit.
+def resolve_exit(direction, entry, stop, take, candle, *, fee_rate=0.0012, entry_candle=False):
+    """Return (WIN|LOSS, net_R, exit_price), or None when no conservative exit is known.
 
-    Opening gaps are processed before intrabar extremes. A stop-market exits at
-    the adverse open when price has crossed the stop. A take-profit is filled
-    at its target (conservative, without assuming price improvement). If both
-    levels are touched inside one candle, stop-first is retained.
+    Outside the entry candle, opening gaps are processed before intrabar extremes.
+    A stop-market fills at an adverse open after a gap through the stop. A take
+    fills at its target without price improvement. If both levels are touched
+    intrabar, stop-first is used.
+
+    On the candle that first triggers entry, OHLC cannot reveal whether a take
+    was touched before or after entry. Therefore a take-only touch is ignored
+    until a later candle. A stop touch on that candle is counted as a loss
+    (conservative ordering).
     """
     direction = str(direction).upper()
     try:
@@ -32,29 +37,37 @@ def resolve_exit(direction, entry, stop, take, candle, *, fee_rate=0.0012):
         if not take > entry > stop:
             return None
         risk = entry - stop
-        if open_price <= stop:
+        hit_stop, hit_take = low <= stop, high >= take
+        if entry_candle:
+            if not hit_stop:
+                return None
+            status, exit_price = "LOSS", stop
+        elif open_price <= stop:
             status, exit_price = "LOSS", open_price
         elif open_price >= take:
             status, exit_price = "WIN", take
-        else:
-            hit_stop, hit_take = low <= stop, high >= take
-            if not (hit_stop or hit_take):
-                return None
+        elif hit_stop or hit_take:
             status, exit_price = ("LOSS", stop) if hit_stop else ("WIN", take)
+        else:
+            return None
         gross_r = (exit_price - entry) / risk
     else:
         if not stop > entry > take:
             return None
         risk = stop - entry
-        if open_price >= stop:
+        hit_stop, hit_take = high >= stop, low <= take
+        if entry_candle:
+            if not hit_stop:
+                return None
+            status, exit_price = "LOSS", stop
+        elif open_price >= stop:
             status, exit_price = "LOSS", open_price
         elif open_price <= take:
             status, exit_price = "WIN", take
-        else:
-            hit_stop, hit_take = high >= stop, low <= take
-            if not (hit_stop or hit_take):
-                return None
+        elif hit_stop or hit_take:
             status, exit_price = ("LOSS", stop) if hit_stop else ("WIN", take)
+        else:
+            return None
         gross_r = (entry - exit_price) / risk
 
     net_r = round(gross_r - fee_rate * entry / risk, 2)
