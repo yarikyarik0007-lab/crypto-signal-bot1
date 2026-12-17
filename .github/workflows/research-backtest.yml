@@ -1,9 +1,7 @@
 name: Historical filter funnel
 
 on:
-  push:
-    branches:
-      - research/backtest-gap-execution
+  workflow_dispatch:
 
 permissions:
   contents: read
