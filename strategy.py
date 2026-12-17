@@ -143,9 +143,95 @@ def apply(g):
 
     from backtest_execution import find_entry_trigger
 
+    def evaluate_ema_pullback(k, diagnostics=None, *, volume_multiplier=1.2):
+        """Research-only 1h trend + 15m EMA20 reclaim setup."""
+        if diagnostics is not None:
+            diagnostics["evaluated"] = diagnostics.get("evaluated", 0) + 1
+
+        def reject(reason):
+            if diagnostics is not None:
+                diagnostics[reason] = diagnostics.get(reason, 0) + 1
+            return None
+
+        if len(k) < 400:
+            return reject("not_enough_15m_candles")
+        try:
+            volume_multiplier = float(volume_multiplier)
+            if not 0 < volume_multiplier <= 5:
+                return reject("invalid_volume_multiplier")
+        except (TypeError, ValueError, OverflowError):
+            return reject("invalid_volume_multiplier")
+
+        h1 = hours(k)
+        if len(h1) < 50:
+            return reject("not_enough_h1_candles")
+        h1_closes = [x["c"] for x in h1]
+        h1_fast = ema(h1_closes, 20)
+        h1_slow = ema(h1_closes, 50)
+        h1_fast_prev = ema(h1_closes[:-1], 20)
+        if h1_fast > h1_slow and h1_fast > h1_fast_prev:
+            direction = "LONG"
+            d = 1
+        elif h1_fast < h1_slow and h1_fast < h1_fast_prev:
+            direction = "SHORT"
+            d = -1
+        else:
+            return reject("h1_trend_not_strengthening")
+
+        closes = [x["c"] for x in k[-100:]]
+        ema20 = ema(closes, 20)
+        ema20_prev = ema(closes[:-1], 20)
+        rsi_now = rsi_(closes)
+        rsi_prev = rsi_(closes[:-1])
+        s, prev = k[-1], k[-2]
+
+        if direction == "LONG":
+            touched = s["l"] <= ema20 * 1.002 and s["l"] >= ema20 * 0.996
+            reclaimed = prev["c"] <= ema20_prev and s["c"] > ema20 and s["c"] > s["o"]
+            momentum_ok = 45 <= rsi_now <= 65 and rsi_now > rsi_prev
+        else:
+            touched = s["h"] >= ema20 * 0.998 and s["h"] <= ema20 * 1.004
+            reclaimed = prev["c"] >= ema20_prev and s["c"] < ema20 and s["c"] < s["o"]
+            momentum_ok = 35 <= rsi_now <= 55 and rsi_now < rsi_prev
+
+        if not touched or not reclaimed:
+            return reject("no_ema20_pullback_reclaim")
+        if not momentum_ok:
+            return reject("rsi_momentum_not_confirmed")
+
+        avg_volume = sum(x["v"] for x in k[-21:-1]) / 20
+        if not avg_volume or s["v"] < avg_volume * volume_multiplier:
+            return reject(f"volume_below_{volume_multiplier:g}x")
+
+        atr_value = atr_(k[-100:])
+        if not atr_value or atr_value <= 0:
+            return reject("invalid_atr")
+        if direction == "LONG":
+            stop = min(x["l"] for x in k[-8:]) - 0.2 * atr_value
+            distance = s["c"] - stop
+        else:
+            stop = max(x["h"] for x in k[-8:]) + 0.2 * atr_value
+            distance = stop - s["c"]
+        if distance <= 0 or not 0.003 <= distance / s["c"] <= 0.03:
+            return reject("stop_distance_outside_0.3_3pct")
+
+        signal = {
+            "direction": direction,
+            "entry_price": s["c"],
+            "sl_price": stop,
+            "tp_price": s["c"] + d * distance * 2,
+            "rr": 2.0,
+            "regime": "TREND_UP" if d == 1 else "TREND_DOWN",
+            "reason": "1ч тренд + возврат за EMA20 на 15м + RSI + объём",
+        }
+        if diagnostics is not None:
+            diagnostics["accepted_by_evaluator"] = diagnostics.get("accepted_by_evaluator", 0) + 1
+        return signal
+
+
     def run_backtest(k, *, allowed_directions=None, min_score=None,
                      min_confirmations=2, volume_multiplier=1.2,
-                     confirmation_profile=None, diagnostics=None, **_):
+                     confirmation_profile=None, strategy_variant='baseline', diagnostics=None, **_):
         """Historical evaluator; optional research filters do not affect live signal rules."""
         if min_score is not None:
             min_score = int(min_score)
@@ -157,12 +243,20 @@ def apply(g):
             allowed = None if allowed_directions is None else {str(x).upper() for x in allowed_directions}
         trades, i = [], 400
         while i < len(k) - 2:
-            sig = evaluate(
-                k[i-399:i+1], diagnostics=diagnostics,
-                min_confirmations=min_confirmations,
-                volume_multiplier=volume_multiplier,
-                confirmation_profile=confirmation_profile,
-            )
+            if strategy_variant == "baseline":
+                sig = evaluate(
+                    k[i-399:i+1], diagnostics=diagnostics,
+                    min_confirmations=min_confirmations,
+                    volume_multiplier=volume_multiplier,
+                    confirmation_profile=confirmation_profile,
+                )
+            elif strategy_variant == "ema_pullback":
+                sig = evaluate_ema_pullback(
+                    k[i-399:i+1], diagnostics=diagnostics,
+                    volume_multiplier=volume_multiplier,
+                )
+            else:
+                raise ValueError(f"Unknown strategy_variant: {strategy_variant}")
             if not sig:
                 i += 1
                 continue
