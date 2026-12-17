@@ -26,7 +26,8 @@ from strategy import apply as apply_strategy
 
 
 M15_MS = 15 * 60 * 1000
-MIN_CANDLES = 2500
+MIN_CANDLES = 12000
+MAX_CANDLES = 17500
 WARMUP = 400
 
 
@@ -58,6 +59,72 @@ async def resilient_get_json(url: str, params: dict):
     return None
 
 
+
+async def fetch_research_history(symbol: str, target: int) -> list[dict]:
+    """Research-only paginator: fetch up to ~6 months without changing bot.py."""
+    all_by_time: dict[int, dict] = {}
+    end_time = None
+    max_pages = (target + 499) // 500 + 2
+    for _ in range(max_pages):
+        params = {"symbol": symbol, "interval": "15m", "limit": 500}
+        if end_time is not None:
+            params["endTime"] = end_time
+        payload = await resilient_get_json(
+            f"{bot.BINGX_BASE}/openApi/swap/v2/quote/klines", params
+        )
+        raw = payload.get("data") if isinstance(payload, dict) else None
+        if not raw:
+            break
+
+        batch_by_time = {}
+        for item in raw:
+            try:
+                if isinstance(item, dict):
+                    stamp = item.get("time", item.get("timestamp", item.get("t")))
+                    t = int(float(stamp))
+                    o, high, low, close = (
+                        float(item.get("open")), float(item.get("high")),
+                        float(item.get("low")), float(item.get("close"))
+                    )
+                    volume = float(item.get("volume", 0) or 0)
+                elif isinstance(item, (list, tuple)) and len(item) >= 6:
+                    t = int(float(item[0]))
+                    o, high, low, close, volume = map(float, item[1:6])
+                else:
+                    continue
+                values = (o, high, low, close, volume)
+                if (t <= 0 or not all(math.isfinite(v) for v in values)
+                        or min(o, high, low, close) <= 0 or volume < 0
+                        or low > min(o, close) or high < max(o, close) or low > high):
+                    continue
+                batch_by_time[t] = {"t": t, "o": o, "h": high, "l": low, "c": close, "v": volume}
+            except (TypeError, ValueError, OverflowError):
+                continue
+
+        if not batch_by_time:
+            break
+        batch = sorted(batch_by_time.values(), key=lambda c: c["t"])
+        existing_min = min(all_by_time) if all_by_time else None
+        if existing_min is not None:
+            batch = [c for c in batch if c["t"] < existing_min]
+        if not batch:
+            break
+        for candle in batch:
+            all_by_time[candle["t"]] = candle
+
+        next_end = batch[0]["t"] - 1
+        if end_time is not None and next_end >= end_time:
+            logging.warning("BingX history pagination stopped moving backwards for %s", symbol)
+            break
+        end_time = next_end
+        if len(all_by_time) >= target:
+            break
+        await asyncio.sleep(0.08)
+
+    ordered = [all_by_time[t] for t in sorted(all_by_time)]
+    return ordered[-target:]
+
+
 def clean_closed_candles(candles: list[dict], now_ms: int) -> list[dict]:
     clean = {}
     for c in candles:
@@ -76,7 +143,7 @@ def clean_closed_candles(candles: list[dict], now_ms: int) -> list[dict]:
     return [clean[t] for t in sorted(clean)]
 
 
-def trade_metrics(trades: list[dict]) -> dict:
+def trade_metrics(trades: list[dict], *, period_days: float | None = None) -> dict:
     ordered = sorted(trades, key=lambda x: (int(x["entry_time"]), int(x["exit_time"])))
     rs = [float(t["r"]) for t in ordered]
     wins = [r for r in rs if r > 0]
@@ -91,12 +158,16 @@ def trade_metrics(trades: list[dict]) -> dict:
         side = [t for t in ordered if t["dir"] == direction]
         side_r = [float(t["r"]) for t in side]
         side_wins = sum(r > 0 for r in side_r)
+        side_gross_win = sum(r for r in side_r if r > 0)
+        side_gross_loss = abs(sum(r for r in side_r if r < 0))
         directions[direction] = {
             "trades": len(side),
             "wins": side_wins,
             "win_rate_pct": round(side_wins / len(side) * 100, 2) if side else None,
             "total_r": round(sum(side_r), 2),
             "avg_r": round(sum(side_r) / len(side_r), 3) if side else None,
+            "profit_factor": round(side_gross_win / side_gross_loss, 3) if side_gross_loss else (None if not side_gross_win else "infinity"),
+            "trades_per_day": round(len(side) / period_days, 2) if period_days and period_days > 0 else None,
         }
     gross_win = sum(wins)
     gross_loss = abs(sum(losses))
@@ -109,6 +180,7 @@ def trade_metrics(trades: list[dict]) -> dict:
         "avg_r": round(sum(rs) / len(rs), 3) if rs else None,
         "profit_factor": round(gross_win / gross_loss, 3) if gross_loss else (None if not gross_win else "infinity"),
         "max_drawdown_r": round(max_dd, 2),
+        "trades_per_day": round(len(rs) / period_days, 2) if period_days and period_days > 0 else None,
         "long_short": directions,
         "sample_flag": "small_sample" if len(rs) < 30 else "descriptive_only",
     }
@@ -147,8 +219,8 @@ async def main():
     parser.add_argument("--snapshot", default="backtest-candles.json.gz")
     args = parser.parse_args()
 
-    if args.candles < 2500 or args.candles > 5000:
-        raise SystemExit("--candles must be between 2500 and 5000")
+    if args.candles < MIN_CANDLES or args.candles > MAX_CANDLES:
+        raise SystemExit(f"--candles must be between {MIN_CANDLES} and {MAX_CANDLES}")
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     snapshot: dict[str, list[dict]] = {}
@@ -163,9 +235,7 @@ async def main():
 
         for index, coin in enumerate(bot.COINS):
             logging.info("Fetching %s 15m candles (%s/%s)", coin, index + 1, len(bot.COINS))
-            raw = await bot.fetch_historical_klines(
-                bot.BINGX_SYMBOL[coin], interval="15m", target=args.candles
-            )
+            raw = await fetch_research_history(bot.BINGX_SYMBOL[coin], args.candles)
             candles = clean_closed_candles(raw, now_ms)
             snapshot[coin] = candles
             logging.info("%s: %s closed candles", coin, len(candles))
@@ -180,11 +250,12 @@ async def main():
 
             periods = {}
             for name, start, end in chronological_windows(candles):
+                period_days = (candles[end - 1]["t"] - candles[start]["t"] + M15_MS) / 86_400_000
                 trades = run_window(candles, start, end)
                 for trade in trades:
                     trade_with_coin = dict(trade, coin=coin)
                     window_trades[name].append(trade_with_coin)
-                periods[name] = trade_metrics(trades)
+                periods[name] = trade_metrics(trades, period_days=period_days)
             per_coin[coin] = {
                 "candles": len(candles),
                 "first_candle_utc": dt.datetime.fromtimestamp(candles[0]["t"] / 1000, dt.timezone.utc).isoformat(),
@@ -203,6 +274,7 @@ async def main():
         "strategy_version": bot.STRATEGY_VERSION,
         "timeframe": "15m",
         "candle_count_requested": args.candles,
+        "approx_history_days": round((args.candles * 15) / (60 * 24), 1),
         "split": {"train_pct": 60, "validation_pct": 20, "holdout_pct": 20, "warmup_candles": WARMUP},
         "execution_model": {
             "entry": "live-like trigger within 2 candles; cancel if opening gap crosses entry",
@@ -216,8 +288,16 @@ async def main():
         "per_coin": per_coin,
         "periods": {
             name: {
-                "sum_r_non_portfolio": trade_metrics(trades)["total_r"],
-                "combined_descriptive_metrics": trade_metrics(trades),
+                "sum_r_non_portfolio": trade_metrics(
+                    trades,
+                    period_days=(snapshot[next(iter(snapshot))][-1]["t"] - snapshot[next(iter(snapshot))][0]["t"] + M15_MS) / 86_400_000
+                    * (0.60 if name == "train" else 0.20)
+                )["total_r"],
+                "combined_descriptive_metrics": trade_metrics(
+                    trades,
+                    period_days=(snapshot[next(iter(snapshot))][-1]["t"] - snapshot[next(iter(snapshot))][0]["t"] + M15_MS) / 86_400_000
+                    * (0.60 if name == "train" else 0.20)
+                ),
                 "per_coin_trade_count": {
                     coin: sum(1 for t in trades if t["coin"] == coin)
                     for coin in bot.COINS
