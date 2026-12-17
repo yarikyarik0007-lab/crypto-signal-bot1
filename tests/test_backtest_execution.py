@@ -88,3 +88,39 @@ def test_entry_is_cancelled_if_close_quote_moves_too_far():
         {"o": 99.1, "h": 99.7, "l": 98.9, "c": 99.0},
     ]
     assert find_entry_trigger("LONG", 100, candles, 0, stop=99) is None
+
+
+from research_backtest import candidate_passes_gate
+
+
+def _candidate_metrics(*, trades, total_r, profit_factor, trades_per_day):
+    return {
+        "trades": trades,
+        "total_r": total_r,
+        "profit_factor": profit_factor,
+        "trades_per_day": trades_per_day,
+    }
+
+
+def test_candidate_gate_accepts_consistent_profitable_low_frequency_setup():
+    train = _candidate_metrics(trades=100, total_r=12, profit_factor=1.2, trades_per_day=2.5)
+    validation = _candidate_metrics(trades=45, total_r=4, profit_factor=1.1, trades_per_day=2.2)
+    assert candidate_passes_gate(train, validation)
+
+
+def test_candidate_gate_rejects_high_signal_frequency():
+    train = _candidate_metrics(trades=100, total_r=12, profit_factor=1.2, trades_per_day=2.5)
+    validation = _candidate_metrics(trades=160, total_r=20, profit_factor=1.3, trades_per_day=8.0)
+    assert not candidate_passes_gate(train, validation)
+
+
+def test_candidate_gate_rejects_negative_holdout_like_validation_performance():
+    train = _candidate_metrics(trades=100, total_r=12, profit_factor=1.2, trades_per_day=2.5)
+    validation = _candidate_metrics(trades=45, total_r=-2, profit_factor=0.9, trades_per_day=2.2)
+    assert not candidate_passes_gate(train, validation)
+
+
+def test_candidate_gate_rejects_too_small_sample():
+    train = _candidate_metrics(trades=40, total_r=12, profit_factor=1.2, trades_per_day=2.5)
+    validation = _candidate_metrics(trades=20, total_r=4, profit_factor=1.1, trades_per_day=2.2)
+    assert not candidate_passes_gate(train, validation)
