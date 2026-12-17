@@ -33,14 +33,12 @@ WARMUP = 400
 # Small predeclared candidate set. Holdout is evaluated only for a candidate
 # that passes the train + validation gate; it is never used for selection.
 RESEARCH_CANDIDATES = [
-    {"name": "strict3_all", "allowed_directions": None, "min_score": None,
-     "min_confirmations": 3, "volume_multiplier": 1.2},
-    {"name": "strict3_short", "allowed_directions": ["SHORT"], "min_score": None,
-     "min_confirmations": 3, "volume_multiplier": 1.2},
-    {"name": "short_volume15", "allowed_directions": ["SHORT"], "min_score": None,
-     "min_confirmations": 2, "volume_multiplier": 1.5},
-    {"name": "short_strict3_volume15", "allowed_directions": ["SHORT"], "min_score": None,
-     "min_confirmations": 3, "volume_multiplier": 1.5},
+    {"name": "short_rsi_macd", "allowed_directions": ["SHORT"], "min_score": None,
+     "min_confirmations": 2, "volume_multiplier": 1.2, "confirmation_profile": "RSI_MACD"},
+    {"name": "short_rsi_poc", "allowed_directions": ["SHORT"], "min_score": None,
+     "min_confirmations": 2, "volume_multiplier": 1.2, "confirmation_profile": "RSI_POC"},
+    {"name": "short_macd_poc", "allowed_directions": ["SHORT"], "min_score": None,
+     "min_confirmations": 2, "volume_multiplier": 1.2, "confirmation_profile": "MACD_POC"},
 ]
 
 
@@ -317,7 +315,7 @@ async def main():
                     for candidate in RESEARCH_CANDIDATES:
                         filters = {
                             key: value for key, value in candidate.items()
-                            if key in ("allowed_directions", "min_score", "min_confirmations", "volume_multiplier") and value is not None
+                            if key in ("allowed_directions", "min_score", "min_confirmations", "volume_multiplier", "confirmation_profile") and value is not None
                         }
                         candidate_coin_trades = run_window(candles, start, end, **filters)
                         candidate_per_coin[candidate["name"]][name][coin] = trade_metrics(
@@ -351,6 +349,7 @@ async def main():
                 "min_score": candidate["min_score"],
                 "min_confirmations": candidate["min_confirmations"],
                 "volume_multiplier": candidate["volume_multiplier"],
+                "confirmation_profile": candidate["confirmation_profile"],
             },
             "train": train_metrics,
             "validation": validation_metrics,
