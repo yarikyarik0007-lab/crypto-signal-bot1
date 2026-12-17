@@ -1,4 +1,4 @@
-from signal_lifecycle import candle_touched_trigger, candle_triggers_entry, quote_is_waiting_for_trigger
+from signal_lifecycle import candle_gapped_through_entry, candle_touched_trigger, candle_triggers_entry, quote_is_waiting_for_trigger
 
 
 def test_long_quote_waits_below_entry():
@@ -39,3 +39,9 @@ def test_recent_candle_touch_detects_cross_then_retrace():
     assert candle_touched_trigger("LONG", 100, {"h": 101, "l": 98})
     assert candle_touched_trigger("SHORT", 100, {"h": 102, "l": 99})
     assert not candle_touched_trigger("LONG", 100, {"h": 99.9, "l": 98})
+
+
+def test_gap_through_entry_is_cancelled_instead_of_chased():
+    assert candle_gapped_through_entry("LONG", 100, {"o": 101, "h": 102, "l": 99})
+    assert candle_gapped_through_entry("SHORT", 100, {"o": 99, "h": 101, "l": 98})
+    assert not candle_gapped_through_entry("LONG", 100, {"o": 99, "h": 101, "l": 98})
