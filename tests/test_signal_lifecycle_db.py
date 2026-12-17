@@ -2,6 +2,11 @@ import asyncio
 import os
 
 import asyncpg
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    not os.getenv("TEST_DATABASE_URL"), reason="requires PostgreSQL integration-test database"
+)
 
 from signal_lifecycle import ensure_signal_lifecycle_schema
 
