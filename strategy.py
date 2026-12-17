@@ -1,5 +1,5 @@
 """Скальп 15м (лонг и шорт), тренд 1ч. Запуск: python strategy.py"""
-import asyncio, datetime, logging, time
+import asyncio, datetime, html, logging, time
 from urllib.parse import quote
 
 from aiogram.types import BufferedInputFile, InlineKeyboardMarkup, InlineKeyboardButton
@@ -593,13 +593,14 @@ def apply(g):
              render_backtest=lambda coin, n, st: report(f"Бэктест · {coin}", st),
              render_backtest_all=report_all)
 
-    # Live performance report: 7 days, 30 days and all time.
+    # Version-scoped live + historical performance report.
     async def render_live_stats():
         pool = g.get("_DB_POOL")
+        version = g.get("STRATEGY_VERSION", "unknown")
         if pool is None:
-            return "📊 <b>Статистика сигналов</b>\n\n❌ PostgreSQL не подключён."
+            return "📊 <b>Статистика стратегии</b>\n\n❌ PostgreSQL не подключён."
 
-        async def period(days):
+        async def live_period(days):
             async with pool.acquire() as conn:
                 row = await conn.fetchrow("""
                     SELECT
@@ -617,58 +618,54 @@ def apply(g):
                         COALESCE(SUM(result_r) FILTER (WHERE status='WIN'),0) AS gross_win,
                         ABS(COALESCE(SUM(result_r) FILTER (WHERE status='LOSS'),0)) AS gross_loss
                     FROM signals
-                    WHERE source='live'
+                    WHERE source='live' AND strategy_version=$2
                       AND ($1::int IS NULL OR created_at >= NOW() - ($1::int * INTERVAL '1 day'))
-                """, days)
+                """, days, version)
             return dict(row)
 
         try:
             periods = [
-                ("📅 <b>За 7 дней</b>", await period(7)),
-                ("📅 <b>За 30 дней</b>", await period(30)),
-                ("🗂 <b>За всё время</b>", await period(None)),
+                ("7 дней", await live_period(7)),
+                ("30 дней", await live_period(30)),
+                ("всё время", await live_period(None)),
             ]
-            lines = ["📊 <b>Статистика live-сигналов</b>", ""]
-            for title, row in periods:
-                wins, losses = int(row["wins"] or 0), int(row["losses"] or 0)
-                closed_count = wins + losses
-                wr = wins / closed_count * 100 if closed_count else None
-                gross_loss = float(row["gross_loss"] or 0)
-                gross_win = float(row["gross_win"] or 0)
-                pf = gross_win / gross_loss if gross_loss > 0 else None
-                pf_text = f"{pf:.2f}" if pf is not None else ("∞" if gross_win > 0 else "н/д")
-                lines.extend([
-                    title,
-                    f"Сигналов всего: <b>{int(row['signals'] or 0)}</b>",
-                    f"⏳ Ожидают входа: {int(row['pending'] or 0)} · 🟢 Уровень входа достигнут: {int(row['active'] or 0)}",
-                    f"🚫 Отменено: {int(row['cancelled'] or 0)} (цена ушла: {int(row['stale'] or 0)} · срок истёк: {int(row['expired'] or 0)})",
-                    f"✅ Тейк: {wins} · 🛑 Стоп: {losses}",
-                    f"🎯 Win Rate: {wr:.1f}%" if wr is not None else "🎯 Win Rate: н/д (нет закрытых сделок)",
-                    f"💰 Итог: <b>{float(row['total_r'] or 0):+.2f}R</b> · среднее {float(row['total_r'] or 0) / closed_count:+.2f}R" if closed_count else "💰 Итог: +0.00R · среднее н/д",
-                    f"📐 Profit Factor: {pf_text}",
-                    "",
-                ])
+            all_live = periods[-1][1]
+            wins, losses = int(all_live["wins"] or 0), int(all_live["losses"] or 0)
+            closed_count = wins + losses
+            live_wr = wins / closed_count * 100 if closed_count else None
+            live_pf = (
+                float(all_live["gross_win"] or 0) / float(all_live["gross_loss"])
+                if float(all_live["gross_loss"] or 0) > 0 else None
+            )
 
             async with pool.acquire() as conn:
-                directions = await conn.fetch("""
-                    SELECT direction, COUNT(*) AS trades,
-                           COUNT(*) FILTER (WHERE status='WIN') AS wins,
-                           COUNT(*) FILTER (WHERE status='LOSS') AS losses,
-                           COALESCE(SUM(result_r),0) AS total_r
-                    FROM signals
-                    WHERE source='live' AND status IN ('WIN','LOSS')
-                    GROUP BY direction ORDER BY direction
-                """)
-                coins = await conn.fetch("""
+                live_coins = await conn.fetch("""
                     SELECT coin, COUNT(*) AS trades,
                            COUNT(*) FILTER (WHERE status='WIN') AS wins,
-                           COUNT(*) FILTER (WHERE status='LOSS') AS losses,
                            COALESCE(SUM(result_r),0) AS total_r
                     FROM signals
-                    WHERE source='live' AND status IN ('WIN','LOSS')
+                    WHERE source='live' AND strategy_version=$1 AND status IN ('WIN','LOSS')
                     GROUP BY coin ORDER BY total_r DESC, coin
-                """)
-                buckets = await conn.fetch("""
+                """, version)
+                live_directions = await conn.fetch("""
+                    SELECT direction, COUNT(*) AS trades,
+                           COUNT(*) FILTER (WHERE status='WIN') AS wins,
+                           COALESCE(SUM(result_r),0) AS total_r
+                    FROM signals
+                    WHERE source='live' AND strategy_version=$1 AND status IN ('WIN','LOSS')
+                    GROUP BY direction ORDER BY direction
+                """, version)
+                score_summary = await conn.fetchrow("""
+                    SELECT COUNT(*) AS closed,
+                           COUNT(*) FILTER (WHERE score IS NOT NULL) AS scored,
+                           COUNT(*) FILTER (WHERE score BETWEEN 90 AND 100) AS high_score,
+                           COUNT(*) FILTER (WHERE score BETWEEN 90 AND 100 AND status='WIN') AS high_score_wins,
+                           COALESCE(AVG(result_r) FILTER (WHERE score BETWEEN 90 AND 100),0) AS high_score_avg_r,
+                           COALESCE(SUM(result_r) FILTER (WHERE score BETWEEN 90 AND 100),0) AS high_score_total_r
+                    FROM signals
+                    WHERE source='live' AND strategy_version=$1 AND status IN ('WIN','LOSS')
+                """, version)
+                score_buckets = await conn.fetch("""
                     SELECT CASE
                         WHEN score < 70 THEN 'до 70'
                         WHEN score BETWEEN 70 AND 79 THEN '70–79'
@@ -677,38 +674,114 @@ def apply(g):
                     END AS bucket,
                     COUNT(*) AS trades,
                     COUNT(*) FILTER (WHERE status='WIN') AS wins,
-                    COUNT(*) FILTER (WHERE status='LOSS') AS losses,
-                    COALESCE(AVG(result_r),0) AS avg_r,
-                    COALESCE(SUM(result_r),0) AS total_r
+                    COALESCE(AVG(result_r),0) AS avg_r
                     FROM signals
-                    WHERE source='live' AND status IN ('WIN','LOSS') AND score IS NOT NULL
+                    WHERE source='live' AND strategy_version=$1
+                      AND status IN ('WIN','LOSS') AND score IS NOT NULL
                     GROUP BY 1 ORDER BY MIN(score)
-                """)
-            lines.append("🧭 <b>По направлениям · всё время</b>")
-            for row in directions:
-                count = int(row["wins"] or 0) + int(row["losses"] or 0)
-                wr = int(row["wins"] or 0) / count * 100 if count else 0
-                lines.append(f"{row['direction']}: {count} · WR {wr:.1f}% · {float(row['total_r']):+.2f}R")
-            lines.extend(["", "🪙 <b>По монетам · всё время</b>"])
-            for row in coins:
-                count = int(row["trades"] or 0)
-                wins = int(row["wins"] or 0)
-                wr = wins / count * 100 if count else 0
-                lines.append(f"{row['coin']}: {count} · WR {wr:.1f}% · {float(row['total_r']):+.2f}R")
-            lines.extend(["", "⭐ <b>По оценке условий · всё время</b>"])
-            for row in buckets:
-                count = int(row["trades"] or 0)
-                wins = int(row["wins"] or 0)
-                wr = wins / count * 100 if count else 0
-                lines.append(f"{row['bucket']}: {count} · WR {wr:.1f}% · avg {float(row['avg_r']):+.2f}R")
+                """, version)
+                backtest = await conn.fetchrow("""
+                    SELECT COUNT(*) AS trades,
+                           COUNT(*) FILTER (WHERE result_r > 0) AS wins,
+                           COUNT(*) FILTER (WHERE result_r < 0) AS losses,
+                           COALESCE(SUM(result_r),0) AS total_r,
+                           COALESCE(SUM(result_r) FILTER (WHERE result_r > 0),0) AS gross_win,
+                           ABS(COALESCE(SUM(result_r) FILTER (WHERE result_r < 0),0)) AS gross_loss
+                    FROM signals
+                    WHERE source='backtest' AND strategy_version=$1
+                """, version)
+                backtest_coins = await conn.fetch("""
+                    SELECT coin, COUNT(*) AS trades, COALESCE(SUM(result_r),0) AS total_r
+                    FROM signals
+                    WHERE source='backtest' AND strategy_version=$1
+                    GROUP BY coin ORDER BY total_r DESC, coin
+                """, version)
+
+            def pf_label(gain, loss):
+                gain, loss = float(gain or 0), float(loss or 0)
+                return f"{gain / loss:.2f}" if loss > 0 else ("∞" if gain > 0 else "н/д")
+
+            lines = [
+                f"📊 <b>СТАТИСТИКА БОТА · {html.escape(str(version))}</b>",
+                "",
+                "🔴 <b>РЕАЛЬНЫЕ СДЕЛКИ · LIVE</b>",
+                f"• Закрыто: <b>{closed_count}</b> · активных: <b>{int(all_live['active'] or 0)}</b> · ждут входа: <b>{int(all_live['pending'] or 0)}</b>",
+                f"• Отменено: <b>{int(all_live['cancelled'] or 0)}</b> (цена ушла: {int(all_live['stale'] or 0)} · срок истёк: {int(all_live['expired'] or 0)})",
+                f"• Прибыльных: <b>{live_wr:.1f}%</b>" if live_wr is not None else "• Прибыльных: н/д — нет закрытых сделок",
+                f"• Итог: <b>{float(all_live['total_r'] or 0):+.2f}R</b> {'🟢' if float(all_live['total_r'] or 0) >= 0 else '🔴'}",
+                f"• Profit Factor: <b>{pf_label(all_live['gross_win'], all_live['gross_loss'])}</b>",
+            ]
+            if live_coins:
+                best = live_coins[0]
+                worst = min(live_coins, key=lambda x: float(x["total_r"] or 0))
+                lines.extend([
+                    f"• Лучшая монета: <b>{best['coin']} ({float(best['total_r']):+.2f}R)</b>",
+                    f"• Худшая монета: <b>{worst['coin']} ({float(worst['total_r']):+.2f}R)</b>",
+                ])
+
+            lines.extend(["", "📅 <b>ДИНАМИКА LIVE</b>"])
+            for label, row in periods:
+                n = int(row["wins"] or 0) + int(row["losses"] or 0)
+                wr = int(row["wins"] or 0) / n * 100 if n else None
+                total = float(row["total_r"] or 0)
+                lines.append(
+                    f"• {label}: {n} закрыто · "
+                    f"{wr:.1f}% · {total:+.2f}R" if wr is not None
+                    else f"• {label}: пока нет закрытых сделок"
+                )
+
+            lines.extend(["", "🧭 <b>ПО НАПРАВЛЕНИЯМ · LIVE</b>"])
+            for row in live_directions:
+                n = int(row["trades"] or 0)
+                wr = int(row["wins"] or 0) / n * 100 if n else 0
+                lines.append(f"• {row['direction']}: {n} · WR {wr:.1f}% · {float(row['total_r']):+.2f}R")
+
+            lines.extend(["", "⭐ <b>ОЦЕНКА УСЛОВИЙ · LIVE</b>"])
+            scored = int(score_summary["scored"] or 0)
+            total_closed = int(score_summary["closed"] or 0)
+            lines.append(f"Баллы записаны: <b>{scored}/{total_closed}</b> · без балла: <b>{total_closed-scored}</b>")
+            high_n = int(score_summary["high_score"] or 0)
+            if high_n:
+                high_wr = int(score_summary["high_score_wins"] or 0) / high_n * 100
+                lines.append(
+                    f"90–100 баллов: <b>{high_n}</b> · WR {high_wr:.1f}% · "
+                    f"среднее {float(score_summary['high_score_avg_r']):+.2f}R"
+                )
+            for row in score_buckets:
+                n = int(row["trades"] or 0)
+                wr = int(row["wins"] or 0) / n * 100 if n else 0
+                lines.append(f"• {row['bucket']}: {n} · WR {wr:.1f}% · avg {float(row['avg_r']):+.2f}R")
+
+            bt_n = int(backtest["trades"] or 0)
+            bt_wins = int(backtest["wins"] or 0)
+            bt_wr = bt_wins / bt_n * 100 if bt_n else None
+            bt_total = float(backtest["total_r"] or 0)
             lines.extend([
-                "", "ℹ️ R считается только по фактически активированным и закрытым сигналам; отмены не входят в Win Rate и итоговый R.",
-                "Проверка идёт по закрытым свечам 15м; это не подтверждение фактического исполнения ордера и не доходность счёта.",
-                "Оценка 0–100 — совпадение условий, не вероятность прибыли.",
+                "",
+                "🧪 <b>ТЕСТ НА ИСТОРИИ</b>",
+                f"• Сделок: <b>{bt_n}</b>",
+                f"• Прибыльных: <b>{bt_wr:.1f}%</b>" if bt_wr is not None else "• Прибыльных: н/д",
+                f"• Итог: <b>{bt_total:+.2f}R</b> {'🟢' if bt_total >= 0 else '🔴'}",
+                f"• Profit Factor: <b>{pf_label(backtest['gross_win'], backtest['gross_loss'])}</b>",
+            ])
+            if backtest_coins:
+                bt_best = backtest_coins[0]
+                bt_worst = min(backtest_coins, key=lambda x: float(x["total_r"] or 0))
+                lines.extend([
+                    f"• Лучшая монета: <b>{bt_best['coin']} ({float(bt_best['total_r']):+.2f}R)</b>",
+                    f"• Худшая монета: <b>{bt_worst['coin']} ({float(bt_worst['total_r']):+.2f}R)</b>",
+                ])
+
+            lines.extend([
+                "",
+                "ℹ️ R — результат в единицах первоначального риска. Отменённые и неактивированные сигналы не входят в Win Rate и итог.",
+                "Проверка результата идёт по закрытым свечам 15м; это не подтверждение фактического исполнения ордера и не доходность счёта.",
+                "Оценка 0–100 — совпадение критериев стратегии, а не вероятность прибыли.",
+                "⚠️ Исторический тест в минусе — стратегия пока не доказала устойчивую доходность. Автоторговлю не включать.",
             ])
             return "\n".join(lines)[:3900]
         except Exception:
-            g["logging"].exception("Live stats report failed")
+            g["logging"].exception("Strategy stats report failed")
             return "📊 <b>Статистика</b>\n\n❌ Не удалось прочитать результаты. Подробности в логах."
 
     g["render_stats"] = render_live_stats
