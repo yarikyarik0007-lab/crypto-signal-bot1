@@ -328,7 +328,7 @@ def apply(g):
         pool = g["_DB_POOL"]
         if pool is None:
             return
-        from signal_lifecycle import candle_triggers_entry
+        from signal_lifecycle import candle_gapped_through_entry, candle_triggers_entry
         async with pool.acquire() as conn:
             rows = await conn.fetch("""
                 SELECT id, coin, direction, entry_price, stop_loss, take_profit,
@@ -360,6 +360,20 @@ def apply(g):
                             continue
                         if candle_close_ms > int(expiry.timestamp() * 1000):
                             continue
+                        if candle_gapped_through_entry(row["direction"], float(row["entry_price"]), candle):
+                            triggered = True
+                            async with pool.acquire() as conn:
+                                updated = await conn.execute("""
+                                    UPDATE signals SET status='CANCELLED', closed_at=$1,
+                                        exit_reason='ENTRY_GAP_THROUGH', exit_price=$2
+                                    WHERE id=$3 AND status='PENDING'
+                                """, datetime.datetime.fromtimestamp(candle_close_ms / 1000, datetime.timezone.utc),
+                                    float(candle["o"]), row["id"])
+                            if updated == "UPDATE 1":
+                                await notify_signal_status(
+                                    row, "🚫 <b>СИГНАЛ ОТМЕНЁН</b> · цена открылась за уровнем входа. Не догоняй рынок."
+                                )
+                            break
                         if not candle_triggers_entry(row["direction"], float(row["entry_price"]), candle):
                             continue
                         triggered = True
