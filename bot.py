@@ -962,7 +962,7 @@ async def preflight_signal_delivery(signal_id: int) -> bool:
         raise RuntimeError("PostgreSQL unavailable during signal preflight")
     async with _DB_POOL.acquire() as conn:
         row = await conn.fetchrow("""
-            SELECT source, status, coin, direction, entry_price, expires_at, created_at,
+            SELECT source, status, coin, direction, entry_price, stop_loss, expires_at, created_at,
                    telegram_message_id
             FROM signals WHERE id = $1
         """, signal_id)
@@ -1005,8 +1005,10 @@ async def preflight_signal_delivery(signal_id: int) -> bool:
         current = float(payload["data"]["price"])
     except (TypeError, KeyError, ValueError):
         raise RuntimeError(f"Unable to verify live quote before publishing signal {signal_id}")
+    risk_pct = abs(float(row["entry_price"]) - float(row["stop_loss"])) / float(row["entry_price"]) * 100
+    allowed_deviation_pct = min(MAX_ENTRY_DEVIATION_PCT, risk_pct * 0.5)
     valid, reason = quote_is_waiting_for_trigger(
-        str(row["direction"]), float(row["entry_price"]), current, MAX_ENTRY_DEVIATION_PCT
+        str(row["direction"]), float(row["entry_price"]), current, allowed_deviation_pct
     )
     if not valid:
         async with _DB_POOL.acquire() as conn:
