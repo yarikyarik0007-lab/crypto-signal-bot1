@@ -578,7 +578,7 @@ def apply(g):
                 """)
                 buckets = await conn.fetch("""
                     SELECT CASE
-                        WHEN score < 70 THEN '<70'
+                        WHEN score < 70 THEN 'до 70'
                         WHEN score BETWEEN 70 AND 79 THEN '70–79'
                         WHEN score BETWEEN 80 AND 89 THEN '80–89'
                         ELSE '90–100'
