@@ -1,0 +1,27 @@
+from signal_lifecycle import candle_triggers_entry, quote_is_waiting_for_trigger
+
+
+def test_long_quote_waits_below_entry():
+    assert quote_is_waiting_for_trigger("LONG", 100, 99.8) == (True, "WAITING_FOR_TRIGGER")
+
+
+def test_long_quote_cancels_after_trigger_crossed():
+    assert quote_is_waiting_for_trigger("LONG", 100, 100.01) == (False, "TRIGGER_ALREADY_CROSSED")
+
+
+def test_short_quote_waits_above_entry():
+    assert quote_is_waiting_for_trigger("SHORT", 100, 100.2) == (True, "WAITING_FOR_TRIGGER")
+
+
+def test_quote_too_far_from_entry_is_rejected():
+    assert quote_is_waiting_for_trigger("LONG", 100, 99.0) == (False, "PRICE_MOVED_TOO_FAR")
+
+
+def test_long_trigger_requires_open_below_entry_and_high_touch():
+    assert candle_triggers_entry("LONG", 100, {"o":99,"h":101,"l":98})
+    assert not candle_triggers_entry("LONG", 100, {"o":101,"h":102,"l":99})
+
+
+def test_short_trigger_requires_open_above_entry_and_low_touch():
+    assert candle_triggers_entry("SHORT", 100, {"o":101,"h":102,"l":99})
+    assert not candle_triggers_entry("SHORT", 100, {"o":99,"h":101,"l":98})
