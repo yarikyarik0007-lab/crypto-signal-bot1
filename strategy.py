@@ -116,14 +116,23 @@ def apply(g):
     def outcome(direction, entry, stop, take, c):
         return resolve_exit(direction, entry, stop, take, c, fee_rate=FEE)
 
+    from backtest_execution import find_entry_trigger
+
     def run_backtest(k, **_):
         trades, i = [], 400
-        while i < len(k) - 1:
+        while i < len(k) - 2:
             sig = evaluate(k[i-399:i+1])
             if not sig:
                 i += 1
                 continue
-            for j in range(i + 1, len(k)):
+            entry_idx = find_entry_trigger(
+                sig["direction"], sig["entry_price"], k, i + 1,
+                max_wait_candles=2,  # 30 минут, как TTL live-сигнала
+            )
+            if entry_idx is None:
+                i += 1
+                continue
+            for j in range(entry_idx, len(k)):
                 res = outcome(sig["direction"], sig["entry_price"], sig["sl_price"], sig["tp_price"], k[j])
                 if res:
                     break
@@ -141,7 +150,7 @@ def apply(g):
                 "entry_reason": sig["reason"],
                 "exit_reason": "STOP_LOSS" if res[0] == "LOSS" else "TAKE_PROFIT",
                 "exit_price": res[2],
-                "entry_time": k[i+1]["t"],
+                "entry_time": k[entry_idx]["t"],
                 "exit_time": k[j]["t"],
             })
             i = j + COOLDOWN
