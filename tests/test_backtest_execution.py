@@ -70,3 +70,21 @@ def test_entry_expires_after_two_candles_without_trigger():
         {"o": 99.5, "h": 100.2, "l": 99.2},
     ]
     assert find_entry_trigger("LONG", 100, candles, 0, max_wait_candles=2) is None
+
+
+def test_long_entry_is_cancelled_if_open_quote_is_too_far():
+    candles = [{"o": 99.0, "h": 99.5, "l": 98.8, "c": 99.2}]
+    assert find_entry_trigger("LONG", 100, candles, 0, stop=99) is None
+
+
+def test_short_entry_is_cancelled_if_open_quote_is_too_far():
+    candles = [{"o": 101.0, "h": 101.2, "l": 100.5, "c": 100.8}]
+    assert find_entry_trigger("SHORT", 100, candles, 0, stop=101) is None
+
+
+def test_entry_is_cancelled_if_close_quote_moves_too_far():
+    candles = [
+        {"o": 99.8, "h": 99.9, "l": 99.0, "c": 99.1},
+        {"o": 99.1, "h": 99.7, "l": 98.9, "c": 99.0},
+    ]
+    assert find_entry_trigger("LONG", 100, candles, 0, stop=99) is None
