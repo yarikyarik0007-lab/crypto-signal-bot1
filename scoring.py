@@ -270,7 +270,7 @@ def apply(g):
             fresh = await original_fetch_coin(coin)
             previous = g.get("_MARKET_CACHE", {}).get(coin, {})
             for key in ("score", "direction", "score_items", "near_level", "level",
-                        "trend_15m", "active_signal", "signal_entry", "signal_sl", "signal_tp"):
+                        "trend_15m", "active_signal", "pending_signal", "signal_entry", "signal_sl", "signal_tp"):
                 if key in previous:
                     fresh[key] = previous[key]
             fresh["status"] = previous.get("status", fresh.get("status", "NONE"))
@@ -285,7 +285,7 @@ def apply(g):
             for coin, state in g.get("_MARKET_CACHE", {}).items():
                 previous = old.get(coin, {})
                 for key in ("score", "direction", "score_items", "near_level", "level",
-                            "trend_15m", "active_signal", "signal_entry", "signal_sl", "signal_tp"):
+                            "trend_15m", "active_signal", "pending_signal", "signal_entry", "signal_sl", "signal_tp"):
                     if key in previous:
                         state[key] = previous[key]
                 if previous.get("status") in ("LONG", "SHORT"):
@@ -376,7 +376,8 @@ def apply(g):
             if active:
                 lines.extend([
                     "",
-                    "📍 <b>Активный сигнал сохранён в базе</b>",
+                    ("⏳ <b>Ожидает триггерного входа</b>" if state.get("pending_signal")
+                     else "📍 <b>Уровень входа достигнут</b>"),
                     f"Вход: <code>{float(state['signal_entry']):.8g}</code>",
                     f"Стоп: <code>{float(state['signal_sl']):.8g}</code>",
                     f"Тейк: <code>{float(state['signal_tp']):.8g}</code>",
@@ -400,7 +401,7 @@ def apply(g):
                 "",
                 "🟢 <b>LONG</b> — сигнал сохранён в базе.",
                 "🔴 <b>SHORT</b> — сигнал сохранён в базе.",
-                "🟡 <b>WAIT</b> — 70–100 баллов, ждём полного сигнала.",
+                "🟡 <b>WAIT</b> — ждём подтверждения или триггерного входа.",
                 "🔵 <b>INTEREST_ZONE</b> — 50–69 баллов и цена рядом с уровнем.",
                 "👀 <b>WATCH</b> — 30–49 баллов, тренд есть, сетап не у уровня.",
                 "⚪ <b>NONE</b> — меньше 30 баллов или нет часового тренда.",

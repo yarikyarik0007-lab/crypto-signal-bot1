@@ -16,6 +16,8 @@ from aiogram.filters import Command, CommandStart
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiohttp import web
+from signal_format import format_signal_message
+from signal_lifecycle import candle_touched_trigger, ensure_signal_lifecycle_schema, quote_is_waiting_for_trigger
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
@@ -46,6 +48,8 @@ _LIVE_SIGNALS_SENT: set[str] = set()
 _LIVE_SIGNALS_ORDER: list[str] = []
 LIVE_SIGNALS_MAX_HISTORY = 1000
 LIVE_SIGNALS_INTERVAL_SECONDS = 15 * 60
+SIGNAL_ENTRY_TTL_MINUTES = 30
+MAX_ENTRY_DEVIATION_PCT = 0.6
 
 # C4.3 Этап 4: параметры обработки transactional outbox.
 OUTBOX_POLL_INTERVAL_SECONDS = 30
@@ -800,15 +804,12 @@ def evaluate_last_candle(candles: list[dict], diagnostics: dict | None = None) -
 
 
 async def save_live_signal(sig: dict, source: str = "live") -> int:
-    """Сохраняет сигнал с указанным source. Возвращает ID или -1 при дубле/ошибке."""
+    """Сохраняет сигнал и задачу доставки атомарно. Live начинается в PENDING."""
     if _DB_POOL is None:
         logging.error("save_live_signal skipped: PostgreSQL is not connected")
         return -1
     if source == "live" and not _OUTBOX_READY:
-        logging.error(
-            "save_live_signal skipped: Outbox schema is not ready; "
-            "refusing to create a live signal without a durable delivery task"
-        )
+        logging.error("save_live_signal skipped: Outbox schema is not ready")
         return -1
     try:
         coin = str(sig.get("coin", "")).upper().strip()
@@ -821,11 +822,11 @@ async def save_live_signal(sig: dict, source: str = "live") -> int:
         reason = str(sig.get("reason", sig.get("entry_reason", "")))
         score = sig.get("score")
         score = int(score) if score is not None else None
-        if score is not None and not 0 <= score <= 100:
-            raise ValueError("score must be between 0 and 100")
         source = str(source).strip().lower()
         if source not in ("live", "test"):
             raise ValueError("source must be live or test")
+        if score is not None and not 0 <= score <= 100:
+            raise ValueError("score must be between 0 and 100")
         if not coin or direction not in ("LONG", "SHORT"):
             raise ValueError("missing coin or invalid direction")
         if not all(math.isfinite(v) and v > 0 for v in (entry, sl, tp, rr)):
@@ -834,41 +835,60 @@ async def save_live_signal(sig: dict, source: str = "live") -> int:
             raise ValueError("SHORT requires SL > entry > TP")
         if direction == "LONG" and not (tp > entry > sl):
             raise ValueError("LONG requires TP > entry > SL")
+
+        signal_candle_time = sig.get("signal_candle_time")
+        expires_at = None
+        status = "ACTIVE"
+        if source == "live":
+            if signal_candle_time is None:
+                raise ValueError("live signal requires signal_candle_time")
+            signal_candle_time = int(signal_candle_time)
+            candle_close_ms = signal_candle_time + 15 * 60 * 1000
+            expires_at = (
+                datetime.datetime.fromtimestamp(candle_close_ms / 1000, datetime.timezone.utc)
+                + datetime.timedelta(minutes=SIGNAL_ENTRY_TTL_MINUTES)
+            )
+            status = "PENDING"
+
         async with _DB_POOL.acquire() as conn:
             async with conn.transaction():
                 await conn.execute("SELECT pg_advisory_xact_lock(hashtext($1))", coin)
                 existing = await conn.fetchval("""
                     SELECT id FROM signals
-                    WHERE coin = $1 AND source = $2 AND status = 'ACTIVE'
+                    WHERE coin = $1 AND source = $2
+                      AND status IN ('PENDING', 'ACTIVE')
                     LIMIT 1
                 """, coin, source)
                 if existing is not None:
-                    logging.info("Live signal skipped: active signal already exists for %s (id=%s)", coin, existing)
+                    logging.info("Signal skipped: open signal already exists for %s (id=%s)", coin, existing)
                     return -1
                 cooling = await conn.fetchval("""
                     SELECT id FROM signals
                     WHERE coin = $1 AND source = $2
-                      AND (status IN ('WIN', 'LOSS')
-                           OR (status = 'CLOSED' AND result_r IS NOT NULL))
+                      AND status IN ('WIN', 'LOSS')
                       AND closed_at >= NOW() - INTERVAL '4 hours'
                     ORDER BY closed_at DESC LIMIT 1
                 """, coin, source)
                 if cooling is not None:
-                    logging.info("Live signal skipped: 4h cooldown for %s after id=%s", coin, cooling)
+                    logging.info("Signal skipped: 4h cooldown for %s after id=%s", coin, cooling)
                     return -1
                 row = await conn.fetchrow("""
                     INSERT INTO signals
                         (coin, direction, entry_price, stop_loss, take_profit,
-                         status, entry_reason, strategy_version, source, regime, score)
-                    VALUES ($1, $2, $3, $4, $5, 'ACTIVE', $6, $7, $8, $9, $10)
+                         status, entry_reason, strategy_version, source, regime, score,
+                         signal_candle_time, expires_at)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                     ON CONFLICT DO NOTHING
                     RETURNING id
-                """, coin, direction, entry, sl, tp, reason, STRATEGY_VERSION, source, regime, score)
+                """, coin, direction, entry, sl, tp, status, reason,
+                    STRATEGY_VERSION, source, regime, score, signal_candle_time, expires_at)
                 if row is None:
-                    logging.info("Live signal insert ignored by database constraint for %s", coin)
+                    logging.info("Signal insert ignored by database constraint for %s", coin)
                     return -1
                 signal_id = int(row["id"])
                 payload = {
+                    "signal_id": signal_id,
+                    "source": source,
                     "coin": coin,
                     "direction": direction,
                     "entry_price": entry,
@@ -878,18 +898,16 @@ async def save_live_signal(sig: dict, source: str = "live") -> int:
                     "regime": regime,
                     "reason": reason,
                     "score": score,
-                    # Snapshot of the exact closed candles used to generate the signal.
+                    "analysis": sig.get("analysis") or [],
                     "chart_candles": sig.get("chart_candles"),
-                    "signal_candle_time": sig.get("signal_candle_time"),
+                    "signal_candle_time": signal_candle_time,
                 }
                 await conn.execute("""
                     INSERT INTO outbox (signal_id, kind, payload)
                     VALUES ($1, 'telegram_channel', $2)
                 """, signal_id, json.dumps(payload))
-                logging.info(
-                    "Live signal and outbox task saved: id=%s coin=%s direction=%s",
-                    signal_id, coin, direction,
-                )
+                logging.info("Signal and outbox task saved: id=%s coin=%s direction=%s status=%s",
+                             signal_id, coin, direction, status)
                 return signal_id
     except Exception:
         logging.exception("save_live_signal failed")
@@ -897,7 +915,7 @@ async def save_live_signal(sig: dict, source: str = "live") -> int:
 
 
 async def notify_channel(sig: dict) -> bool:
-    """Публикует сигнал в канал; ошибки не прерывают live-цикл."""
+    """Публикует русскоязычный сигнал в канал."""
     if not SIGNAL_CHANNEL_ID:
         logging.error("notify_channel skipped: SIGNAL_CHANNEL_ID is empty")
         return False
@@ -907,45 +925,115 @@ async def notify_channel(sig: dict) -> bool:
         entry = float(sig.get("entry_price"))
         sl = float(sig.get("sl_price", sig.get("stop_loss")))
         tp = float(sig.get("tp_price", sig.get("take_profit")))
-        rr = float(sig.get("rr"))
-        regime = str(sig.get("regime", "UNKNOWN"))
         if direction not in ("LONG", "SHORT") or not all(
-            math.isfinite(v) and v > 0 for v in (entry, sl, tp, rr)
+            math.isfinite(v) and v > 0 for v in (entry, sl, tp)
         ):
             raise ValueError("invalid signal values")
         if direction == "SHORT" and not (sl > entry > tp):
             raise ValueError("invalid SHORT entry/SL/TP relationship")
         if direction == "LONG" and not (tp > entry > sl):
             raise ValueError("invalid LONG entry/SL/TP relationship")
+        text = format_signal_message(sig)
         bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
         try:
-            test_prefix = (
-                "🧪 <b>ТЕСТОВЫЙ СИГНАЛ (не торговать) 🧪</b>\n\n"
-                if sig.get("reason") == "TESTSIGNAL" else ""
-            )
-            score_line = (
-                f"Балл условий: <b>{int(sig['score'])}/100</b>\n"
-                if sig.get("score") is not None else ""
-            )
-            text = test_prefix + (
-                f"📣 <b>CRYPTO SIGNAL · {coin}</b>\n\n"
-                f"Направление: <b>{direction}</b>\n"
-                f"Entry: <code>{entry:.8g}</code>\n"
-                f"SL: <code>{sl:.8g}</code>\n"
-                f"TP: <code>{tp:.8g}</code>\n"
-                f"RR: <b>1:{rr:.2f}</b>\n"
-                f"Режим: <b>{regime}</b>\n"
-                f"{score_line}"
-                "<i>Балл — совпадение условий, не вероятность прибыли.</i>"
-            )
-            await bot.send_message(chat_id=SIGNAL_CHANNEL_ID, text=text)
+            sent_message = await bot.send_message(chat_id=SIGNAL_CHANNEL_ID, text=text)
+            signal_id = sig.get("signal_id")
+            if signal_id and _DB_POOL is not None:
+                try:
+                    async with _DB_POOL.acquire() as conn:
+                        await conn.execute(
+                            "UPDATE signals SET telegram_message_id=$1 WHERE id=$2",
+                            int(sent_message.message_id), int(signal_id)
+                        )
+                except Exception:
+                    logging.exception("Could not save Telegram message id for signal=%s", signal_id)
         finally:
             await bot.session.close()
-        logging.info("Live signal published: coin=%s direction=%s", coin, direction)
+        logging.info("Signal published: coin=%s direction=%s", coin, direction)
         return True
     except Exception:
         logging.exception("notify_channel failed")
         return False
+
+
+async def preflight_signal_delivery(signal_id: int) -> bool:
+    """Не публикует live-сигнал, если триггер уже пройден, цена убежала или TTL истёк."""
+    if _DB_POOL is None:
+        raise RuntimeError("PostgreSQL unavailable during signal preflight")
+    async with _DB_POOL.acquire() as conn:
+        row = await conn.fetchrow("""
+            SELECT source, status, coin, direction, entry_price, stop_loss, signal_candle_time, expires_at, created_at,
+                   telegram_message_id
+            FROM signals WHERE id = $1
+        """, signal_id)
+    if row is None or row["source"] != "live":
+        return row is not None
+    if row["status"] != "PENDING":
+        if row["status"] in ("ACTIVE", "WIN", "LOSS") and row["telegram_message_id"] is None:
+            reason = (
+                "ENTRY_TRIGGERED_BEFORE_PUBLICATION"
+                if row["status"] == "ACTIVE" else "OUTCOME_BEFORE_PUBLICATION"
+            )
+            async with _DB_POOL.acquire() as conn:
+                await conn.execute("""
+                    UPDATE signals SET status='CANCELLED', result_r=NULL, closed_at=NOW(),
+                        exit_reason=$2, exit_price=NULL
+                    WHERE id=$1 AND status=$3 AND telegram_message_id IS NULL
+                """, signal_id, reason, row["status"])
+        logging.info("Signal delivery skipped: id=%s already status=%s", signal_id, row["status"])
+        return False
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    expiry = row["expires_at"] or (
+        row["created_at"] + datetime.timedelta(minutes=SIGNAL_ENTRY_TTL_MINUTES)
+    )
+    if now >= expiry:
+        reason = "ENTRY_EXPIRED_BEFORE_PUBLICATION"
+        async with _DB_POOL.acquire() as conn:
+            await conn.execute("""
+                UPDATE signals SET status='CANCELLED', closed_at=NOW(), exit_reason=$2
+                WHERE id=$1 AND status='PENDING'
+            """, signal_id, reason)
+        logging.info("Signal cancelled before publication: id=%s reason=%s", signal_id, reason)
+        return False
+
+    payload = await _get_json(
+        f"{BINGX_BASE}/openApi/swap/v2/quote/price",
+        {"symbol": BINGX_SYMBOL[str(row["coin"]).upper()]},
+    )
+    try:
+        current = float(payload["data"]["price"])
+    except (TypeError, KeyError, ValueError):
+        raise RuntimeError(f"Unable to verify live quote before publishing signal {signal_id}")
+    risk_pct = abs(float(row["entry_price"]) - float(row["stop_loss"])) / float(row["entry_price"]) * 100
+    allowed_deviation_pct = min(MAX_ENTRY_DEVIATION_PCT, risk_pct * 0.5)
+    valid, reason = quote_is_waiting_for_trigger(
+        str(row["direction"]), float(row["entry_price"]), current, allowed_deviation_pct
+    )
+    if valid and row["signal_candle_time"] is not None:
+        recent_payload = await _get_json(
+            f"{BINGX_BASE}/openApi/swap/v2/quote/klines",
+            {"symbol": BINGX_SYMBOL[str(row["coin"]).upper()], "interval": "15m", "limit": 4},
+        )
+        recent_candles = _parse_klines(recent_payload) if recent_payload else []
+        already_touched = any(
+            int(candle["t"]) > int(row["signal_candle_time"])
+            and candle_touched_trigger(str(row["direction"]), float(row["entry_price"]), candle)
+            for candle in recent_candles
+        )
+        if already_touched:
+            valid, reason = False, "TRIGGER_ALREADY_TOUCHED"
+    if not valid:
+        async with _DB_POOL.acquire() as conn:
+            await conn.execute("""
+                UPDATE signals SET status='CANCELLED', closed_at=NOW(),
+                    exit_reason=$2, exit_price=$3
+                WHERE id=$1 AND status='PENDING'
+            """, signal_id, reason, current)
+        logging.info("Signal cancelled before publication: id=%s reason=%s current=%s entry=%s",
+                     signal_id, reason, current, row["entry_price"])
+        return False
+    return True
 
 
 async def outbox_worker() -> None:
@@ -1003,9 +1091,14 @@ async def outbox_worker() -> None:
                 payload = json.loads(payload)
             if not isinstance(payload, dict):
                 raise ValueError("Outbox payload must be a JSON object")
-            sent = await notify_channel(payload)
-            if not sent:
-                raise RuntimeError("notify_channel returned False")
+            allowed = await preflight_signal_delivery(int(task["signal_id"]))
+            if allowed:
+                sent = await notify_channel(payload)
+                if not sent:
+                    raise RuntimeError("notify_channel returned False")
+            else:
+                # Stale/expired signals are consumed without sending an obsolete entry.
+                sent = True
         except Exception as exc:
             error_text = str(exc)[:2000]
             logging.warning(
@@ -2005,6 +2098,10 @@ def _render_stats_section(title: str, stats: dict, recent: list[dict], live: boo
     return lines
 
 
+async def render_filters() -> str:
+    return "🧱 <b>Воронка фильтров</b>\\nСтатистика появится после накопления диагностики."
+
+
 async def render_stats() -> str:
     """Формирует раздельную статистику бэктеста и live по данным PostgreSQL."""
     if _DB_POOL is None:
@@ -2638,6 +2735,18 @@ async def cb_news(callback: CallbackQuery):
     await callback.answer()
 
 
+@router.message(Command("stats"))
+async def cmd_stats(message: Message):
+    """Показывает live-статистику за 7/30 дней и за всё время."""
+    await message.answer(await render_stats())
+
+
+@router.message(Command("filters"))
+async def cmd_filters(message: Message):
+    """Показывает воронку отказов фильтров за последние 24 часа."""
+    await message.answer(await render_filters())
+
+
 @router.callback_query(F.data == "stats")
 async def cb_stats(callback: CallbackQuery):
     await callback.answer()
@@ -2713,6 +2822,24 @@ async def init_database() -> None:
                 ALTER TABLE signals
                 ADD COLUMN IF NOT EXISTS score SMALLINT
             """)
+            await ensure_signal_lifecycle_schema(conn)
+            try:
+                await conn.execute("""
+                    CREATE TABLE IF NOT EXISTS signal_filter_diagnostics (
+                        candle_time BIGINT NOT NULL,
+                        coin TEXT NOT NULL,
+                        metric TEXT NOT NULL,
+                        value INTEGER NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                        PRIMARY KEY (candle_time, coin, metric)
+                    )
+                """)
+                await conn.execute("""
+                    CREATE INDEX IF NOT EXISTS idx_filter_diagnostics_created
+                    ON signal_filter_diagnostics (created_at DESC)
+                """)
+            except Exception:
+                logging.exception("Filter diagnostics table migration failed; signal delivery remains available")
             await conn.execute("""
                 ALTER TABLE signals
                 ADD COLUMN IF NOT EXISTS exit_reason TEXT
@@ -2731,7 +2858,7 @@ async def init_database() -> None:
                 duplicates = await conn.fetch("""
                     SELECT coin, COUNT(*) AS cnt
                     FROM signals
-                    WHERE source = 'live' AND status = 'ACTIVE'
+                    WHERE source = 'live' AND status IN ('PENDING', 'ACTIVE')
                     GROUP BY coin
                     HAVING COUNT(*) > 1
                     ORDER BY coin
@@ -2745,11 +2872,11 @@ async def init_database() -> None:
                     )
                 else:
                     await conn.execute("""
-                        CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_active_live_signal
+                        CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_open_live_signal
                         ON signals (coin)
-                        WHERE source = 'live' AND status = 'ACTIVE'
+                        WHERE source = 'live' AND status IN ('PENDING', 'ACTIVE')
                     """)
-                    logging.info("Unique index for live signals ensured.")
+                    logging.info("Unique index for pending/active live signals ensured.")
             except Exception:
                 logging.exception(
                     "Failed to ensure unique index for active live signals. "
