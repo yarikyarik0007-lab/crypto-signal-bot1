@@ -57,7 +57,7 @@ def apply(g):
         s, prev = k[-1], k[-61:-3]
         avg = sum(c["v"] for c in k[-21:-1]) / 20
         if not avg or s["v"] < avg * volume_multiplier:
-            return reject("volume_below_1.2x")
+            return reject(f"volume_below_{volume_multiplier:g}x")
         h1 = hours(k)
         if len(h1) < 50:
             return reject("not_enough_h1_candles")
@@ -104,7 +104,7 @@ def apply(g):
                 diagnostics["filter_pass_rsi"] = diagnostics.get("filter_pass_rsi", 0) + int(ok[0])
                 diagnostics["filter_pass_macd"] = diagnostics.get("filter_pass_macd", 0) + int(ok[1])
                 diagnostics["filter_pass_poc"] = diagnostics.get("filter_pass_poc", 0) + int(ok[2])
-            return reject("fewer_than_2_of_3_confirmations")
+            return reject(f"fewer_than_{min_confirmations}_of_3_confirmations")
         if diagnostics is not None:
             diagnostics["filter_pass_rsi"] = diagnostics.get("filter_pass_rsi", 0) + int(ok[0])
             diagnostics["filter_pass_macd"] = diagnostics.get("filter_pass_macd", 0) + int(ok[1])
@@ -113,7 +113,7 @@ def apply(g):
         dist = max(1.2 * atr, (price - touch) * d + 0.2 * atr)
         if not 0.003 <= dist / price <= 0.03:
             return reject("stop_distance_outside_0.3_3pct")
-        names = [n for n, v in zip(("RSI", "MACD", "объём у уровня"), ok) if v]
+        names = [n for n, v in zip(("RSI", "MACD", "POC рядом с уровнем"), ok) if v]
         return {"direction": "LONG" if d == 1 else "SHORT", "entry_price": price,
                 "sl_price": price - d * dist, "tp_price": price + d * dist * 2, "rr": 2.0,
                 "regime": "TREND_UP" if d == 1 else "TREND_DOWN",
