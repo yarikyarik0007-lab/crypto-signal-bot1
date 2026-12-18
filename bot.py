@@ -35,7 +35,7 @@ STATUS_EMOJI = {
 }
 
 
-DATA_NOTE = "📡 <i>Реальные данные BingX · вход и балл появятся позже</i>"
+DATA_NOTE = "📡 <i>Рыночные данные BingX</i>"
 
 _MARKET_CACHE: dict[str, dict] = {}
 _SESSION: aiohttp.ClientSession | None = None
@@ -1551,7 +1551,7 @@ def render_coin_card(state: dict) -> str:
         "",
         "Подробный технический анализ — кнопка «Детали».",
         "",
-        "Вход, стоп, тейк и балл появятся позже.",
+        "Торговый сигнал появится только при выполнении условий стратегии.",
     ]
     return "\n".join(lines)
 
