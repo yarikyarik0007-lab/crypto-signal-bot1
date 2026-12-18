@@ -16,7 +16,7 @@ class SpikeFadeTests(unittest.TestCase):
  def test_spike_requires_all_conditions(self):
   cfg=CONFIGS[0]
   candles=[{"t":i*14400000,"o":100,"h":101,"l":99,"c":100,"v":10} for i in range(25)]
-  candles[-1]={"o":106,"h":112,"l":105,"c":108,"v":30}
+  candles[-1]={"t":24*14400000,"o":106,"h":112,"l":105,"c":108,"v":30}
   atr=[2.0]*25; rsi=[70.0]*25
   self.assertIsNotNone(_signal(candles,atr,rsi,24,cfg))
   candles[-1]["v"]=10
