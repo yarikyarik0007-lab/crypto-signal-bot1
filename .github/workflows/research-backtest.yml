@@ -7,6 +7,7 @@ on:
       - research/1h-short-pullback-shadow-v2
       - research/portfolio-risk-v1
       - research/1h-long-pullback-shadow-v1
+      - research/independent-binance-history-v1
 
 permissions:
   contents: read
@@ -28,13 +29,21 @@ jobs:
           pip install -r requirements.txt
       - name: Run extended historical filter funnel
         run: python research_backtest.py --candles 25000 --diagnostics-only --output backtest-results.json --snapshot backtest-candles.json.gz
-      - name: Run isolated 1h short-pullback candidate (train/validation only)
+      - name: Run isolated 1h short-pullback candidate (BingX, train/validation only)
         run: python research_1h_backtest.py --snapshot backtest-candles.json.gz --output backtest-1h-results.json
-      - name: Run isolated 1h long-pullback candidate (train/validation only)
+      - name: Run isolated 1h long-pullback candidate (BingX, train/validation only)
         run: python research_1h_long_backtest.py --snapshot backtest-candles.json.gz --output backtest-1h-long-results.json
-      - name: Run shared-equity portfolio simulation (train/validation only)
+      - name: Run shared-equity portfolio simulation (BingX, train/validation only)
         run: python research_portfolio.py --snapshot backtest-candles.json.gz --output portfolio-results.json
-      - name: Upload immutable results and candle snapshot
+      - name: Fetch independent 365-day Binance USD-M history
+        run: python research_binance_history.py --days 365 --snapshot binance-candles-15m.json.gz --manifest binance-history-manifest.json
+      - name: Run isolated 1h short-pullback candidate (Binance, train/validation only)
+        run: python research_1h_backtest.py --snapshot binance-candles-15m.json.gz --output binance-1h-results.json
+      - name: Run isolated 1h long-pullback candidate (Binance, train/validation only)
+        run: python research_1h_long_backtest.py --snapshot binance-candles-15m.json.gz --output binance-1h-long-results.json
+      - name: Run shared-equity portfolio simulation (Binance, train/validation only)
+        run: python research_portfolio.py --snapshot binance-candles-15m.json.gz --output binance-portfolio-results.json
+      - name: Upload immutable results and candle snapshots
         uses: actions/upload-artifact@v4
         with:
           name: research-backtest-${{ github.sha }}
@@ -44,5 +53,10 @@ jobs:
             backtest-1h-long-results.json
             portfolio-results.json
             backtest-candles.json.gz
+            binance-history-manifest.json
+            binance-1h-results.json
+            binance-1h-long-results.json
+            binance-portfolio-results.json
+            binance-candles-15m.json.gz
           if-no-files-found: error
           retention-days: 30
