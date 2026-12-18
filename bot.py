@@ -22,7 +22,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 SIGNAL_CHANNEL_ID = os.getenv("SIGNAL_CHANNEL_ID", "").strip()
 ADMIN_USER_ID = os.getenv("ADMIN_USER_ID", "").strip()
-STRATEGY_VERSION = "v0.5.1-experimental"
+STRATEGY_VERSION = "v1.0-scalp15m"
 
 COINS = ["BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "AVAX", "LINK", "SUI", "ZEC"]
 
@@ -2008,7 +2008,7 @@ async def render_stats() -> str:
 
         lines = [
             "📊 <b>Статистика стратегии</b>",
-            f"Версия бэктеста: <code>{STRATEGY_VERSION}</code>",
+            f"Версия рабочего алгоритма: <code>{STRATEGY_VERSION}</code>",
             "",
         ]
         lines.extend(_render_stats_section("🧪 <b>Бэктест · тестирование</b>", backtest, recent_backtest))
