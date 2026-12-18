@@ -11,7 +11,7 @@ class CrossSectionalTests(unittest.TestCase):
   self.assertIsNone(_features_at({"A":{0:{"c":1,"v":1}}},"A",0))
  def test_equal_weight_long_short_is_gross_one(self):
   row={"signal_time":1,"momentum":{str(i):float(i) for i in range(8)},
-   "volume":{str(i):0.0 for i in range(8)},"forward":{str(i):0.0 for i in range(8)},"btc":0}
+   "volume":{str(i):0.0 for i in range(8)},"forward":{str(i):0.0 for i in range(8)},"btc_forward":0.0}
   out=_portfolio_period([row],0.0,0.0012)[0]
   self.assertAlmostEqual(out["gross"],0.0)
   self.assertEqual(len(out["longs"]),2);self.assertEqual(len(out["shorts"]),2)
