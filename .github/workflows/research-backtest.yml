@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - research/1h-short-pullback-shadow-v2
+      - research/portfolio-risk-v1
 
 permissions:
   contents: read
@@ -28,6 +29,8 @@ jobs:
         run: python research_backtest.py --candles 25000 --diagnostics-only --output backtest-results.json --snapshot backtest-candles.json.gz
       - name: Run isolated 1h short-pullback candidate (train/validation only)
         run: python research_1h_backtest.py --snapshot backtest-candles.json.gz --output backtest-1h-results.json
+      - name: Run shared-equity portfolio simulation (train/validation only)
+        run: python research_portfolio.py --snapshot backtest-candles.json.gz --output portfolio-results.json
       - name: Upload immutable results and candle snapshot
         uses: actions/upload-artifact@v4
         with:
@@ -35,6 +38,7 @@ jobs:
           path: |
             backtest-results.json
             backtest-1h-results.json
+            portfolio-results.json
             backtest-candles.json.gz
           if-no-files-found: error
           retention-days: 30
