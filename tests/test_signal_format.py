@@ -23,13 +23,15 @@ def test_long_signal_has_clear_levels_and_risk_reward():
     assert "−1.10%" in message and "+2.20%" in message
     assert "Соотношение риск/прибыль: <b>1 : 2.00</b>" in message
     assert "Часовой тренд направлен вверх" in message
-    assert "плечо 3×" in message
+    assert "Плечо в расчёте: <b>3×</b> (информационно)" in message
     assert "Риск на сделку от депозита: 0.50%" in message
     assert "комиссия 0.05%" in message
     assert "проскальзывание 0.02%" in message
     assert "не вероятность прибыли" in message
     assert "Вход не догонять" in message
-    assert "бот не открывает реальные сделки" in message
+    assert "Бот не открывает сделки и не управляет маржой." in message
+    assert "Автоматического исполнения сделок нет" in message
+    assert "изолированная маржа" not in message
 
 
 def test_short_signal_has_correct_percent_directions_and_five_x_test_cap():
@@ -42,7 +44,7 @@ def test_short_signal_has_correct_percent_directions_and_five_x_test_cap():
     })
     assert "SUI · 🔴 SHORT" in message
     assert "+0.67%" in message and "−1.35%" in message
-    assert "плечо до 5× (проверяем отдельно)" in message
+    assert "Плечо ботом не применяется; тестовые сценарии проверяем до 5×." in message
 
 
 def test_leverage_above_five_is_rejected():
