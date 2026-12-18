@@ -130,7 +130,7 @@ def run_research(snapshot):
         for name,part in splits.items():
           sim=_portfolio_period(part,vw,fee)
           metric=_metrics(sim)
-          btc_eq=math.prod(1+x["btc"] for x in part)
+          btc_eq=math.prod(1+x["btc_forward"] for x in part)
           metric["btc_buy_hold_return_pct"]=round((btc_eq-1)*100,2)
           metric["excess_vs_btc_pp"]=round(metric["total_return_pct"]-metric["btc_buy_hold_return_pct"],2)
           period[name]=metric
