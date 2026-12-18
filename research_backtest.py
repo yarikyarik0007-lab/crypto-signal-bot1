@@ -27,7 +27,7 @@ from strategy import apply as apply_strategy
 
 M15_MS = 15 * 60 * 1000
 MIN_CANDLES = 9000
-MAX_CANDLES = 9500
+MAX_CANDLES = 25000
 WARMUP = 400
 
 # Small predeclared candidate set. Holdout is evaluated only for a candidate
