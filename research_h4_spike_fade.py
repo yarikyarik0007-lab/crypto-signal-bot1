@@ -18,7 +18,7 @@ def aggregate_closed_4h(hourly):
     groups=defaultdict(list)
     for row in hourly:
         t=int(row["t"])
-        if t>0 and t%H1_MS==0: groups[(t//H4_MS)*H4_MS].append(row)
+        if t>=0 and t%H1_MS==0: groups[(t//H4_MS)*H4_MS].append(row)
     out=[]
     for start,rows in sorted(groups.items()):
         rows=sorted(rows,key=lambda x:x["t"])
