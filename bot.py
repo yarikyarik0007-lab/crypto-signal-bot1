@@ -16,6 +16,7 @@ from aiogram.filters import Command, CommandStart
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiohttp import web
+from signal_format import format_signal_message
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
@@ -34,7 +35,7 @@ STATUS_EMOJI = {
 }
 
 
-DATA_NOTE = "📡 <i>Реальные данные BingX · вход и балл появятся позже</i>"
+DATA_NOTE = "📡 <i>Рыночные данные BingX</i>"
 
 _MARKET_CACHE: dict[str, dict] = {}
 _SESSION: aiohttp.ClientSession | None = None
@@ -916,25 +917,16 @@ async def notify_channel(sig: dict) -> bool:
             raise ValueError("invalid LONG entry/SL/TP relationship")
         bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
         try:
-            test_prefix = (
-                "🧪 <b>ТЕСТОВЫЙ СИГНАЛ (не торговать) 🧪</b>\n\n"
-                if sig.get("reason") == "TESTSIGNAL" else ""
-            )
-            score_line = (
-                f"Балл условий: <b>{int(sig['score'])}/100</b>\n"
-                if sig.get("score") is not None else ""
-            )
-            text = test_prefix + (
-                f"📣 <b>CRYPTO SIGNAL · {coin}</b>\n\n"
-                f"Направление: <b>{direction}</b>\n"
-                f"Entry: <code>{entry:.8g}</code>\n"
-                f"SL: <code>{sl:.8g}</code>\n"
-                f"TP: <code>{tp:.8g}</code>\n"
-                f"RR: <b>1:{rr:.2f}</b>\n"
-                f"Режим: <b>{regime}</b>\n"
-                f"{score_line}"
-                "<i>Балл — совпадение условий, не вероятность прибыли.</i>"
-            )
+            text = format_signal_message({
+                **sig,
+                "coin": coin,
+                "direction": direction,
+                "entry_price": entry,
+                "sl_price": sl,
+                "tp_price": tp,
+                "score": sig.get("score"),
+                "reason": sig.get("reason", regime),
+            })
             await bot.send_message(chat_id=SIGNAL_CHANNEL_ID, text=text)
         finally:
             await bot.session.close()
@@ -1559,7 +1551,7 @@ def render_coin_card(state: dict) -> str:
         "",
         "Подробный технический анализ — кнопка «Детали».",
         "",
-        "Вход, стоп, тейк и балл появятся позже.",
+        "Торговый сигнал появится только при выполнении условий стратегии.",
     ]
     return "\n".join(lines)
 
@@ -1596,12 +1588,13 @@ def render_legend() -> str:
         "",
         "Бот показывает реальные данные BingX и цветные статусы.",
         "",
-        "🟢 <b>LONG</b> — зелёная кнопка: сигнал на покупку.",
-        "🔴 <b>SHORT</b> — красная кнопка: сигнал на продажу.",
-        "🔵 <b>Зона интереса</b> — синяя кнопка: сетап формируется.",
-        "🟡 <b>WAIT</b> — ожидание подтверждения.",
-        "👀 <b>Наблюдение</b> · ⚪ <b>Нет сигнала</b> — нейтральные статусы.",
-        "Жёлтый и нейтральный фон Telegram для кнопок не предоставляет.",
+        "🟢 <b>LONG</b> — сигнал в сторону роста.",
+        "🔴 <b>SHORT</b> — сигнал в сторону снижения.",
+        "🔵 <b>Зона интереса</b> — сетап формируется рядом с уровнем.",
+        "🟡 <b>WAIT</b> — ждём подтверждения.",
+        "🟠 <b>Наблюдение</b> — условия только начинают складываться.",
+        "⚪ <b>Нет сигнала</b> — подходящего сетапа сейчас нет.",
+        "Цветной кружок показывает статус монеты, а не цвет кнопки.",
         "",
         "<b>Индикаторы в «Деталях»</b>",
         "RSI — перекупленность/перепроданность (0–100)",
@@ -2043,25 +2036,35 @@ def main_menu_keyboard(states: dict) -> InlineKeyboardMarkup:
     builder.adjust(3)
     builder.row(
         InlineKeyboardButton(text="🔄 Обновить", callback_data="refresh"),
-        InlineKeyboardButton(text="ℹ️ Памятка", callback_data="legend"),
-    )
-    builder.row(
-        InlineKeyboardButton(text="📰 Новости", callback_data="news"),
         InlineKeyboardButton(text="📊 Статистика", callback_data="stats"),
     )
-    builder.row(InlineKeyboardButton(text="🧪 Бэктест по всем монетам", callback_data="backtest_all"))
+    builder.row(
+        InlineKeyboardButton(text="ℹ️ Памятка", callback_data="legend"),
+        InlineKeyboardButton(text="☰ Ещё", callback_data="more"),
+    )
+    return builder.as_markup()
+
+
+def more_keyboard() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(text="📰 Новости", callback_data="news"),
+        InlineKeyboardButton(text="🧪 Бэктест всех монет", callback_data="backtest_all"),
+    )
+    builder.row(InlineKeyboardButton(text="🎮 Демо-счёт BingX", callback_data="demo_info"))
+    builder.row(InlineKeyboardButton(text="🏠 Главное меню", callback_data="back"))
     return builder.as_markup()
 
 
 def coin_card_keyboard(coin: str) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="📋 Детали", callback_data=f"details:{coin}"),
-        InlineKeyboardButton(text="🧪 Бэктест", callback_data=f"backtest:{coin}"),
+        InlineKeyboardButton(text="📋 Технические детали", callback_data=f"details:{coin}"),
+        InlineKeyboardButton(text="🧪 Исторический тест", callback_data=f"backtest:{coin}"),
     )
     builder.row(
         InlineKeyboardButton(text="🔄 Обновить", callback_data=f"coin:{coin}"),
-        InlineKeyboardButton(text="⬅️ Назад", callback_data="back"),
+        InlineKeyboardButton(text="⬅️ К монетам", callback_data="back"),
     )
     return builder.as_markup()
 
@@ -2070,7 +2073,8 @@ def back_keyboard(coin: str | None = None) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     if coin:
         builder.row(InlineKeyboardButton(text="⬅️ К монете", callback_data=f"coin:{coin}"))
-    builder.row(InlineKeyboardButton(text="🏠 В меню", callback_data="back"))
+    builder.row(InlineKeyboardButton(text="☰ Ещё", callback_data="more"))
+    builder.row(InlineKeyboardButton(text="🏠 Главное меню", callback_data="back"))
     return builder.as_markup()
 
 router = Router()
@@ -2494,6 +2498,32 @@ async def cb_legend(callback: CallbackQuery):
     await callback.answer()
 
 
+@router.callback_query(F.data == "more")
+async def cb_more(callback: CallbackQuery):
+    await callback.message.edit_text(
+        "☰ <b>Дополнительные разделы</b>\n\n"
+        "Новости, исторические тесты и демо-режим.",
+        reply_markup=more_keyboard(),
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "demo_info")
+async def cb_demo_info(callback: CallbackQuery):
+    text = (
+        "🎮 <b>Демо-сделки BingX</b>\n\n"
+        "Подключение ещё не выполнено. Планируем использовать только USDⓈ-M Perpetual Demo (VST), "
+        "отдельно от реального счёта.\n\n"
+        "После настройки бот сможет открывать виртуальные позиции по сигналам, "
+        "выставлять защитные стоп и тейк, проверять исполнение и записывать комиссии и результат.\n\n"
+        "🔒 Нужен отдельный API-ключ с разрешением на фьючерсную торговлю в демо-среде. "
+        "Ключ и секрет добавляются только в защищённые переменные Render — не отправляй их в чат. "
+        "Разрешение на вывод средств не требуется."
+    )
+    await callback.message.edit_text(text, reply_markup=more_keyboard())
+    await callback.answer()
+
+
 @router.callback_query(F.data.startswith("coin:"))
 async def cb_coin_card(callback: CallbackQuery):
     coin = callback.data.split(":")[1]
@@ -2532,8 +2562,8 @@ async def _perform_backtest_all(message: Message):
         # Историю скачиваем один раз и используем для обеих стратегий.
         for index, coin in enumerate(COINS, start=1):
             await message.edit_text(
-                "🧪 <b>Бэктест по всем монетам</b>\\n"
-                f"Обработка {index}/{len(COINS)}: <b>{coin}</b>\\n"
+                "🧪 <b>Бэктест по всем монетам</b>\n"
+                f"Обработка {index}/{len(COINS)}: <b>{coin}</b>\n"
                 "Загружаю историю и рассчитываю сделки…"
             )
             candles = await fetch_historical_klines(
