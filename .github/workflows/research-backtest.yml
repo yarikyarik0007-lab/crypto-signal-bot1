@@ -9,6 +9,7 @@ on:
       - research/1h-long-pullback-shadow-v1
       - research/independent-binance-history-v1
       - research/regime-diagnostics-v1
+      - research/h4-long-filter-portfolio-v1
 
 permissions:
   contents: read
@@ -46,6 +47,8 @@ jobs:
         run: python research_portfolio.py --snapshot binance-candles-15m.json.gz --output binance-portfolio-results.json
       - name: Attribute frozen H1 LONG/SHORT results to completed H4 regimes (train/validation only)
         run: python research_h4_regime.py --snapshot binance-candles-15m.json.gz --output binance-h4-regime-results.json
+      - name: Test H4 uptrend-only LONG portfolio filter (train/validation only)
+        run: python research_h4_long_portfolio.py --snapshot binance-candles-15m.json.gz --output binance-h4-long-portfolio-results.json
       - name: Upload immutable results and candle snapshots
         uses: actions/upload-artifact@v4
         with:
@@ -61,6 +64,7 @@ jobs:
             binance-1h-long-results.json
             binance-portfolio-results.json
             binance-h4-regime-results.json
+            binance-h4-long-portfolio-results.json
             binance-candles-15m.json.gz
           if-no-files-found: error
           retention-days: 30
