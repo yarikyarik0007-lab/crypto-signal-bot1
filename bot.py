@@ -2498,6 +2498,32 @@ async def cb_legend(callback: CallbackQuery):
     await callback.answer()
 
 
+@router.callback_query(F.data == "more")
+async def cb_more(callback: CallbackQuery):
+    await callback.message.edit_text(
+        "☰ <b>Дополнительные разделы</b>\\n\\n"
+        "Новости, исторические тесты и демо-режим.",
+        reply_markup=more_keyboard(),
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "demo_info")
+async def cb_demo_info(callback: CallbackQuery):
+    text = (
+        "🎮 <b>Демо-сделки BingX</b>\\n\\n"
+        "Подключение ещё не выполнено. Планируем использовать только USDⓈ-M Perpetual Demo (VST), "
+        "отдельно от реального счёта.\\n\\n"
+        "После настройки бот сможет открывать виртуальные позиции по сигналам, "
+        "выставлять защитные стоп и тейк, проверять исполнение и записывать комиссии и результат.\\n\\n"
+        "🔒 Нужен отдельный API-ключ с разрешением на фьючерсную торговлю в демо-среде. "
+        "Ключ и секрет добавляются только в защищённые переменные Render — не отправляй их в чат. "
+        "Разрешение на вывод средств не требуется."
+    )
+    await callback.message.edit_text(text, reply_markup=more_keyboard())
+    await callback.answer()
+
+
 @router.callback_query(F.data.startswith("coin:"))
 async def cb_coin_card(callback: CallbackQuery):
     coin = callback.data.split(":")[1]
