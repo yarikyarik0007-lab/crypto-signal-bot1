@@ -13,6 +13,7 @@ on:
       - research/regime-diagnostics-v1
       - research/h4-long-filter-portfolio-v1
       - research/h4-long-holdout-audit-v1
+      - research/h1-robust-parameter-sweep-v1
 
 permissions:
   contents: read
@@ -30,6 +31,6 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt pytest pytest-asyncio
       - name: Compile bot and research runner
-        run: python -m py_compile bot.py research_backtest.py research_1h_backtest.py research_strategy_1h.py research_portfolio.py research_1h_long_backtest.py research_strategy_1h_long.py research_binance_history.py research_h4_regime.py research_h4_long_portfolio.py research_h4_long_holdout.py
+        run: python -m py_compile bot.py research_backtest.py research_1h_backtest.py research_strategy_1h.py research_portfolio.py research_1h_long_backtest.py research_strategy_1h_long.py research_binance_history.py research_h4_regime.py research_h4_long_portfolio.py research_h1_parameter_sweep.py
       - name: Run unit tests
         run: python -m pytest -q
