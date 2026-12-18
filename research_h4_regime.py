@@ -57,14 +57,19 @@ def classify_regime(ema50, ema200, adx, *, adx_floor=18.0):
     return "H4_SIDEWAYS"
 
 
+def latest_completed_h4_open(signal_time):
+    """Open timestamp of the last H4 bar fully closed by the H1 signal close."""
+    h1_close = int(signal_time) + H1_MS
+    return ((h1_close // H4_MS) * H4_MS) - H4_MS
+
+
 def _attach_regime(trades, hourly, h4_rows, h4_indicators):
     by_time = {int(row["t"]): i for i, row in enumerate(h4_rows)}
     attached = []
     for trade in trades:
         # The H1 signal is known at its close. Use only the most recent H4
         # candle that was fully closed by that moment (no partial H4 candle).
-        h1_close = int(trade["signal_time"]) + H1_MS
-        h4_open = ((h1_close - 1) // H4_MS) * H4_MS
+        h4_open = latest_completed_h4_open(trade["signal_time"])
         index = by_time.get(h4_open)
         if index is None:
             regime = "H4_UNAVAILABLE"
