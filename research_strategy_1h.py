@@ -301,7 +301,7 @@ def chronological_split(candles):
     return int(count * 0.6), int(count * 0.8)
 
 
-def candidate_report(snapshot, *, config=CANDIDATE):
+def candidate_report(snapshot, *, config=CANDIDATE, source_label="BingX USD-M"):
     per_coin = {}
     split_by_coin = {}
     train_trades = []
@@ -358,7 +358,7 @@ def candidate_report(snapshot, *, config=CANDIDATE):
             "reason": "Reserved for future independent validation; do not tune against this period.",
         },
         "methodology": {
-            "source_timeframe": "BingX closed 15m candles aggregated into complete UTC 1h candles",
+            "source_timeframe": f"{source_label} closed 15m candles aggregated into complete UTC 1h candles",
             "signal_timeframe": "1h",
             "entry": "next two 1h candles; trigger at signal close; cancel if opening gap moves below planned SHORT entry",
             "stop": "2.5 x 1h ATR(14)",

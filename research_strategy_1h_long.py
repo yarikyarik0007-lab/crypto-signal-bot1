@@ -134,7 +134,7 @@ def backtest_symbol(coin, candles, *, config=CANDIDATE, start_index=WARMUP_BARS,
     return trades
 
 
-def candidate_report(snapshot, *, config=CANDIDATE):
+def candidate_report(snapshot, *, config=CANDIDATE, source_label="BingX USD-M"):
     per_coin, train_trades, validation_trades = {}, [], []
     train_days = validation_days = None
     for coin, rows in snapshot.items():
@@ -168,7 +168,7 @@ def candidate_report(snapshot, *, config=CANDIDATE):
         "per_coin": per_coin,
         "holdout": {"status": "NOT SCORED", "reason": "Reserved for independent future validation; do not tune against this period."},
         "methodology": {
-            "source_timeframe": "BingX closed M15 aggregated into complete UTC H1 candles",
+            "source_timeframe": f"{source_label} closed M15 aggregated into complete UTC H1 candles",
             "signal_timeframe": "H1",
             "entry": "next two H1 candles; cancel if opening gap moves above planned LONG entry",
             "stop": "2.5 x H1 ATR(14)", "take_profit": "3R",

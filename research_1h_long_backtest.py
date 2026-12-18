@@ -13,10 +13,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--snapshot", default="backtest-candles.json.gz")
     parser.add_argument("--output", default="backtest-1h-long-results.json")
+    parser.add_argument("--source-label", default="BingX USD-M")
     args = parser.parse_args()
     with gzip.open(args.snapshot, "rt", encoding="utf-8") as handle:
         snapshot = json.load(handle)
-    report = candidate_report(snapshot)
+    report = candidate_report(snapshot, source_label=args.source_label)
     Path(args.output).write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
     )
