@@ -11,16 +11,28 @@ def test_long_signal_has_clear_levels_and_risk_reward():
         "score": 75,
         "regime": "TREND_UP",
         "reason": "ретест уровня и подтверждение условий",
+        "timeframe": "15м / тренд 1ч",
+        "entry_status": "Ждать подтверждения; не входить, если цена ушла от уровня",
+        "leverage": 3,
+        "risk_pct": 0.5,
+        "commission_pct": 0.05,
+        "slippage_pct": 0.02,
     })
     assert "XRP · 🟢 LONG" in message
-    assert "Оценка условий: <b>75/100</b>" in message
+    assert "Сила совпадения условий: <b>75/100</b>" in message
     assert "−1.10%" in message and "+2.20%" in message
-    assert "Риск / прибыль: <b>1 : 2.00</b>" in message
+    assert "Соотношение риск/прибыль: <b>1 : 2.00</b>" in message
     assert "Часовой тренд направлен вверх" in message
-    assert "Бот отправляет сигналы, но не открывает реальные сделки." in message
+    assert "плечо 3×" in message
+    assert "Риск на сделку от депозита: 0.50%" in message
+    assert "комиссия 0.05%" in message
+    assert "проскальзывание 0.02%" in message
+    assert "не вероятность прибыли" in message
+    assert "Вход не догонять" in message
+    assert "бот не открывает реальные сделки" in message
 
 
-def test_short_signal_has_correct_percent_directions():
+def test_short_signal_has_correct_percent_directions_and_five_x_test_cap():
     message = format_signal_message({
         "coin": "SUI",
         "direction": "SHORT",
@@ -30,6 +42,22 @@ def test_short_signal_has_correct_percent_directions():
     })
     assert "SUI · 🔴 SHORT" in message
     assert "+0.67%" in message and "−1.35%" in message
+    assert "плечо до 5× (проверяем отдельно)" in message
+
+
+def test_leverage_above_five_is_rejected():
+    try:
+        format_signal_message({
+            "coin": "BTC",
+            "direction": "LONG",
+            "entry_price": 100,
+            "sl_price": 99,
+            "tp_price": 102,
+            "leverage": 20,
+        })
+    except ValueError:
+        return
+    raise AssertionError("leverage above 5x should be rejected")
 
 
 def test_invalid_price_order_is_rejected():
