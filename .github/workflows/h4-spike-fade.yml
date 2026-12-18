@@ -1,0 +1,39 @@
+name: H4 spike fade research
+on:
+  push:
+    branches:
+      - research/h4-spike-fade-v1
+permissions:
+  contents: read
+  actions: read
+jobs:
+  spike-fade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Run unit tests
+        run: python -m unittest tests.test_h4_spike_fade -v
+      - name: Download immutable Binance snapshot
+        uses: actions/download-artifact@v4
+        with:
+          name: research-backtest-66a09c94027cd530f246a9dda943fcbab983bd14
+          path: data
+          run-id: 50381708008
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Run predeclared H4 spike-fade experiment
+        run: python research_h4_spike_fade.py --snapshot data/binance-candles-15m.json.gz --output binance-h4-spike-fade-results.json
+      - name: Upload report
+        uses: actions/upload-artifact@v4
+        with:
+          name: h4-spike-fade-research-${{ github.sha }}
+          path: binance-h4-spike-fade-results.json
+          if-no-files-found: error
+          retention-days: 30
