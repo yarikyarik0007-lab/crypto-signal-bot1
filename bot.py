@@ -2109,7 +2109,7 @@ def _render_stats_section(title: str, stats: dict, recent: list[dict], live: boo
 
 
 async def render_filters() -> str:
-    return "🧱 <b>Воронка фильтров</b>\\nСтатистика появится после накопления диагностики."
+    return "🧱 <b>Воронка фильтров</b>\nСтатистика появится после накопления диагностики."
 
 
 async def render_stats() -> str:
@@ -2616,7 +2616,7 @@ async def cb_legend(callback: CallbackQuery):
 @router.callback_query(F.data == "more")
 async def cb_more(callback: CallbackQuery):
     await callback.message.edit_text(
-        "☰ <b>Дополнительные разделы</b>\\n\\n"
+        "☰ <b>Дополнительные разделы</b>\n\n"
         "Здесь — диагностика фильтров, новости, исторические тесты и демо-режим.",
         reply_markup=more_keyboard(),
     )
@@ -2626,11 +2626,11 @@ async def cb_more(callback: CallbackQuery):
 @router.callback_query(F.data == "demo_info")
 async def cb_demo_info(callback: CallbackQuery):
     text = (
-        "🎮 <b>Демо-сделки BingX</b>\\n\\n"
+        "🎮 <b>Демо-сделки BingX</b>\n\n"
         "Подключение ещё не выполнено. План — только USDⓈ-M Perpetual Demo (VST), "
-        "без доступа к реальным средствам.\\n\\n"
+        "без доступа к реальным средствам.\n\n"
         "После настройки бот сможет открывать виртуальные позиции по сигналам, "
-        "выставлять защитные стоп и тейк, проверять исполнение и записывать комиссии и результат.\\n\\n"
+        "выставлять защитные стоп и тейк, проверять исполнение и записывать комиссии и результат.\n\n"
         "🔒 Для подключения понадобится отдельный API-ключ с разрешением на фьючерсную торговлю "
         "в демо-среде. Ключ и секрет добавляются только в защищённые переменные Render — "
         "не присылай их в Telegram или сюда. Вывод средств и реальные ордера не нужны."
@@ -2684,8 +2684,8 @@ async def _perform_backtest_all(message: Message):
         # Историю скачиваем один раз и используем для обеих стратегий.
         for index, coin in enumerate(COINS, start=1):
             await message.edit_text(
-                "🧪 <b>Бэктест по всем монетам</b>\\n"
-                f"Обработка {index}/{len(COINS)}: <b>{coin}</b>\\n"
+                "🧪 <b>Бэктест по всем монетам</b>\n"
+                f"Обработка {index}/{len(COINS)}: <b>{coin}</b>\n"
                 "Загружаю историю и рассчитываю сделки…"
             )
             candles = await fetch_historical_klines(
