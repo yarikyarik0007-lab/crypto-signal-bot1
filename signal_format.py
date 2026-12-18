@@ -114,13 +114,14 @@ def format_signal_message(sig: dict) -> str:
         leverage = float(leverage)
         if not math.isfinite(leverage) or leverage < 1 or leverage > MAX_TEST_LEVERAGE:
             raise ValueError("leverage must be between 1x and 5x")
-        leverage_label = f"{leverage:g}×"
+        leverage_line = f"Плечо в расчёте: <b>{leverage:g}×</b> (информационно)"
     else:
-        leverage_label = "до 5× (проверяем отдельно)"
+        leverage_line = "Плечо ботом не применяется; тестовые сценарии проверяем до 5×."
     lines.extend([
         "",
-        "🛡 <b>РИСК И ИСПОЛНЕНИЕ</b>",
-        f"Режим теста: изолированная маржа · плечо {leverage_label}",
+        "🛡 <b>РИСК И ОГРАНИЧЕНИЯ</b>",
+        "Бот не открывает сделки и не управляет маржой.",
+        leverage_line,
     ])
 
     risk_pct = _optional_pct(sig.get("risk_pct"))
@@ -146,9 +147,9 @@ def format_signal_message(sig: dict) -> str:
     lines.extend([
         "Вход не догонять: если цена ушла от уровня — сделку пропустить.",
         "",
-        "⚠️ Это сигнал для анализа, бот не открывает реальные сделки.",
+        "⚠️ Это сигнал для анализа. Автоматического исполнения сделок нет.",
         "<i>Оценка 0–100 — совпадение условий, а не вероятность прибыли. "
-        "Плечо увеличивает как прибыль, так и убыток; максимум тестирования — 5×. "
+        "Плечо увеличивает как прибыль, так и убыток; лимит 5× относится только к исследовательским сценариям. "
         "Результат не гарантирован.</i>",
     ])
     return "\n".join(lines)
