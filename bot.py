@@ -2501,7 +2501,7 @@ async def cb_legend(callback: CallbackQuery):
 @router.callback_query(F.data == "more")
 async def cb_more(callback: CallbackQuery):
     await callback.message.edit_text(
-        "☰ <b>Дополнительные разделы</b>\\n\\n"
+        "☰ <b>Дополнительные разделы</b>\n\n"
         "Новости, исторические тесты и демо-режим.",
         reply_markup=more_keyboard(),
     )
@@ -2511,11 +2511,11 @@ async def cb_more(callback: CallbackQuery):
 @router.callback_query(F.data == "demo_info")
 async def cb_demo_info(callback: CallbackQuery):
     text = (
-        "🎮 <b>Демо-сделки BingX</b>\\n\\n"
+        "🎮 <b>Демо-сделки BingX</b>\n\n"
         "Подключение ещё не выполнено. Планируем использовать только USDⓈ-M Perpetual Demo (VST), "
-        "отдельно от реального счёта.\\n\\n"
+        "отдельно от реального счёта.\n\n"
         "После настройки бот сможет открывать виртуальные позиции по сигналам, "
-        "выставлять защитные стоп и тейк, проверять исполнение и записывать комиссии и результат.\\n\\n"
+        "выставлять защитные стоп и тейк, проверять исполнение и записывать комиссии и результат.\n\n"
         "🔒 Нужен отдельный API-ключ с разрешением на фьючерсную торговлю в демо-среде. "
         "Ключ и секрет добавляются только в защищённые переменные Render — не отправляй их в чат. "
         "Разрешение на вывод средств не требуется."
@@ -2562,8 +2562,8 @@ async def _perform_backtest_all(message: Message):
         # Историю скачиваем один раз и используем для обеих стратегий.
         for index, coin in enumerate(COINS, start=1):
             await message.edit_text(
-                "🧪 <b>Бэктест по всем монетам</b>\\n"
-                f"Обработка {index}/{len(COINS)}: <b>{coin}</b>\\n"
+                "🧪 <b>Бэктест по всем монетам</b>\n"
+                f"Обработка {index}/{len(COINS)}: <b>{coin}</b>\n"
                 "Загружаю историю и рассчитываю сделки…"
             )
             candles = await fetch_historical_klines(
