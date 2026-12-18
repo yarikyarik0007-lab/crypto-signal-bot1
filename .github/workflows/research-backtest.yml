@@ -11,7 +11,6 @@ on:
       - research/regime-diagnostics-v1
       - research/h4-long-filter-portfolio-v1
       - research/h4-long-holdout-audit-v1
-      - research/h1-robust-parameter-sweep-v1
 
 permissions:
   contents: read
