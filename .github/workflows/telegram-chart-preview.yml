@@ -2,20 +2,42 @@ name: Telegram chart preview checks
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, research/telegram-chart-preview, research/signal-journal-final]
     paths:
       - "bot.py"
       - "strategy.py"
       - "charting.py"
       - "requirements.txt"
       - "tests/test_signal_chart.py"
+      - "signal_format.py"
+      - "signal_lifecycle.py"
+      - "scoring.py"
+      - "tests/test_signal_format.py"
+      - "tests/test_signal_lifecycle.py"
+      - "tests/test_signal_lifecycle_db.py"
       - ".github/workflows/telegram-chart-preview.yml"
   push:
-    branches: [research/telegram-chart-preview]
+    branches: [research/telegram-chart-preview, research/signal-journal-stats]
 
 jobs:
   chart-tests:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: crypto_signals_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d crypto_signals_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/crypto_signals_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,6 +48,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pytest
       - name: Compile bot and chart modules
-        run: python -m compileall -q bot.py strategy.py charting.py
+        run: python -m compileall -q bot.py strategy.py charting.py scoring.py signal_format.py signal_lifecycle.py
       - name: Test chart renderer
-        run: PYTHONPATH=. pytest -q tests/test_signal_chart.py
+        run: PYTHONPATH=. pytest -q tests/test_signal_chart.py tests/test_signal_format.py tests/test_signal_lifecycle.py tests/test_signal_lifecycle_db.py

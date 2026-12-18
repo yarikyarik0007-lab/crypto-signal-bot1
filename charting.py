@@ -111,7 +111,7 @@ def render_signal_chart(
     draw.text((34, 20), f"{coin.upper()}/USDT  ·  15m", font=title_font, fill=TEXT)
     side_color = UP if direction == "LONG" else DOWN
     draw.rounded_rectangle((900, 20, 1160, 62), radius=12, fill=side_color)
-    draw.text((928, 27), direction, font=label_font, fill=(255, 255, 255))
+    draw.text((928, 27), "ЛОНГ" if direction == "LONG" else "ШОРТ", font=label_font, fill=(255, 255, 255))
 
     left, right = 54, 1085
     top, bottom = 118, 610
@@ -183,9 +183,9 @@ def render_signal_chart(
                                radius=5, fill=color)
         draw.text((left + 16, y - 22), tag, font=small_font, fill=(12, 16, 22))
 
-    level_line(take_profit, TP, "TP")
-    level_line(entry, ENTRY, "ENTRY", dash=True)
-    level_line(stop_loss, SL, "SL")
+    level_line(take_profit, TP, "ТЕЙК")
+    level_line(entry, ENTRY, "ВХОД", dash=True)
+    level_line(stop_loss, SL, "СТОП")
 
     legend_y = 724
     draw.line((60, legend_y, 95, legend_y), fill=(75, 156, 235), width=3)
