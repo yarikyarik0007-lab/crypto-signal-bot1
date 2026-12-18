@@ -105,7 +105,7 @@ def format_signal_message(sig: dict) -> str:
         "<i>Оценка показывает совпадение условий, а не вероятность прибыли.</i>",
     ])
 
-    message = "\\n".join(lines)
+    message = "\n".join(lines)
     if sig.get("reason") == "TESTSIGNAL":
-        message = "🧪 <b>ТЕСТОВЫЙ СИГНАЛ — НЕ ТОРГОВАТЬ</b>\\n\\n" + message
+        message = "🧪 <b>ТЕСТОВЫЙ СИГНАЛ — НЕ ТОРГОВАТЬ</b>\n\n" + message
     return message
