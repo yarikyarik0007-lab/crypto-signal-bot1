@@ -1,5 +1,5 @@
 import unittest
-from research_derivatives_event_study import align_point_in_time, bootstrap_mean_ci, build_events, parse_metrics_rows
+from research_derivatives_event_study import align_point_in_time, bootstrap_mean_ci, build_events, has_contiguous_context, parse_metrics_rows
 M15=900_000
 
 class DerivativesEventStudyTests(unittest.TestCase):
@@ -22,6 +22,11 @@ class DerivativesEventStudyTests(unittest.TestCase):
         self.assertEqual(len(aligned),1); self.assertEqual(aligned[0]["oi_age_ms"],300_000)
     def test_bootstrap_is_deterministic(self):
         self.assertEqual(bootstrap_mean_ci([1.,2.,3.],100,7),bootstrap_mean_ci([1.,2.,3.],100,7))
+    def test_event_windows_reject_missing_oi_bars(self):
+        rows=[{"t":i*M15} for i in range(110)]
+        self.assertTrue(has_contiguous_context(rows,55,48,48))
+        rows[60]["t"] += M15
+        self.assertFalse(has_contiguous_context(rows,55,48,48))
     def test_event_engine_needs_history(self):
         rows=[{"t":i*M15,"o":100,"h":101,"l":99,"c":100,"v":100,"oi":1000,
                "oi_value":1_000_000,"oi_age_ms":1000,"funding_rate":.0001,"funding_age_ms":0} for i in range(50)]
