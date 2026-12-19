@@ -46,29 +46,48 @@ async def fetch_symbol_oi(session, symbol, start_ms, end_ms, semaphore):
         if cursor:
             params["cursor"] = cursor
         async with semaphore:
-            for attempt in range(MAX_RETRIES):
-                try:
-                    async with session.get(
-                        f"{BYBIT_BASE}/v5/market/open-interest",
-                        params=params,
-                        timeout=aiohttp.ClientTimeout(total=45),
-                    ) as response:
-                        if response.status == 429 or response.status >= 500:
-                            if attempt == MAX_RETRIES - 1:
-                                response.raise_for_status()
-                            await asyncio.sleep(min(2 ** attempt, 12))
-                            continue
-                        response.raise_for_status()
-                        payload = await response.json()
-                    if payload.get("retCode") != 0:
-                        raise RuntimeError(
-                            f"Bybit {symbol} retCode={payload.get('retCode')}: {payload.get('retMsg')}"
-                        )
+            last_error = None
+            payload = None
+            for base_url in BYBIT_BASES:
+                denied = False
+                for attempt in range(MAX_RETRIES):
+                    try:
+                        async with session.get(
+                            f"{base_url}/v5/market/open-interest",
+                            params=params,
+                            timeout=aiohttp.ClientTimeout(total=45),
+                        ) as response:
+                            if response.status == 403:
+                                last_error = RuntimeError(f"HTTP 403 from {base_url}")
+                                denied = True
+                                break
+                            if response.status == 429 or response.status >= 500:
+                                if attempt == MAX_RETRIES - 1:
+                                    response.raise_for_status()
+                                await asyncio.sleep(min(2 ** attempt, 12))
+                                continue
+                            response.raise_for_status()
+                            payload = await response.json()
+                        if payload.get("retCode") != 0:
+                            raise RuntimeError(
+                                f"Bybit {symbol} retCode={payload.get('retCode')}: {payload.get('retMsg')}"
+                            )
+                        last_error = None
+                        break
+                    except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                        last_error = exc
+                        if attempt == MAX_RETRIES - 1:
+                            break
+                        await asyncio.sleep(min(2 ** attempt, 12))
+                if payload is not None:
                     break
-                except (aiohttp.ClientError, asyncio.TimeoutError):
-                    if attempt == MAX_RETRIES - 1:
-                        raise
-                    await asyncio.sleep(min(2 ** attempt, 12))
+                if not denied and attempt < MAX_RETRIES - 1:
+                    break
+            if payload is None:
+                raise RuntimeError(
+                    f"Bybit public OI history unavailable for {symbol}; tried documented global endpoints "
+                    f"{', '.join(BYBIT_BASES)}. Last error: {last_error}"
+                )
             result = payload.get("result") or {}
             for row in parse_bybit_rows(result.get("list"), start_ms, end_ms):
                 merged[row["t"]] = row
