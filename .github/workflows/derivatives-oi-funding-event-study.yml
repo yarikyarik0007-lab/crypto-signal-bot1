@@ -3,6 +3,9 @@ on:
   push:
     branches:
       - research/derivatives-oi-funding-event-study-v1
+concurrency:
+  group: derivatives-event-study-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
   actions: read
