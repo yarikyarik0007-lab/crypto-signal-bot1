@@ -1,7 +1,7 @@
 import unittest
 
 from research_h1_rsi2_mean_reversion import (
-    H1_MS, M15_MS, VARIANTS, aggregate_h1, rsi2, summarize,
+    COOLDOWN_H1, H1_MS, M15_MS, VARIANTS, aggregate_h1, rsi2, summarize,
 )
 
 
@@ -34,6 +34,9 @@ class H1Rsi2Tests(unittest.TestCase):
             "rsi2_symmetric_trend",
             "rsi2_symmetric_unfiltered",
         ))
+
+    def test_fixed_cooldown_is_four_hours(self):
+        self.assertEqual(COOLDOWN_H1, 4)
 
     def test_empty_sample_never_passes_gate(self):
         result = summarize([], 30, 0, 0)
