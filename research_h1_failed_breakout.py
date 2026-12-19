@@ -118,9 +118,12 @@ def run(snapshot):
         # Recompute indicators within each full history, but only signals in each chronological split.
         full=backtest(rows)
         t1=rows[cut1]["t"];t2=rows[cut2]["t"]
-        early=[t for t in full if rows[WARMUP]["t"]<=t["entry_time"]<rows[int(cut1*.5)]["t"]]
-        late=[t for t in full if rows[int(cut1*.5)]["t"]<=t["entry_time"]<t1]
-        val=[t for t in full if t1<=t["entry_time"]<t2]
+        early_end=rows[int(cut1*.5)]["t"]
+        late_end=rows[cut1]["t"]
+        val_end=rows[cut2]["t"]
+        early=[t for t in full if rows[WARMUP]["t"]<=t["entry_time"]<early_end and t["exit_time"]<early_end]
+        late=[t for t in full if early_end<=t["entry_time"]<t1 and t["exit_time"]<t1]
+        val=[t for t in full if t1<=t["entry_time"]<t2 and t["exit_time"]<t2]
         all_trades[coin]={"train_early":early,"train_late":late,"validation":val}
     combined={}
     for period in periods:
