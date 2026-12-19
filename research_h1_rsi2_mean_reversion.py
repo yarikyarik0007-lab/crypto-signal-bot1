@@ -116,7 +116,7 @@ def funding_r(entry_time, exit_time, direction, entry, stop, events, event_times
         return 0.0
     sign = 1 if direction == 1 else -1
     total = 0.0
-    lo, hi = bisect.bisect_left(event_times, entry_time), bisect.bisect_right(event_times, exit_time)
+    lo, hi = bisect.bisect_left(event_times, entry_time), bisect.bisect_left(event_times, exit_time)
     for ev in events[lo:hi]:
         idx = bisect.bisect_right(m15_close_times, int(ev["t"])) - 1
         if idx >= 0:
@@ -137,7 +137,7 @@ def simulate(rows, m15_rows, coin, events, variant, start, end):
             continue
         entry_bar = rows[i + 1]
         direction = sig["direction"]
-        if (float(entry_bar["o"]) - float(sig["signal_close"])) * direction > 0.25 * sig["atr"]:
+        if (float(entry_bar["o"]) - float(sig["signal_close"])) * direction < -0.25 * sig["atr"]:
             skipped_gap += 1
             i += 1
             continue
@@ -151,7 +151,8 @@ def simulate(rows, m15_rows, coin, events, variant, start, end):
             bar = rows[j]
             hit_stop = bar["l"] <= stop if direction == 1 else bar["h"] >= stop
             if hit_stop:
-                exit_idx, exit_price, exit_reason = j, stop, "STOP"
+                gap_stop = float(bar["o"]) < stop if direction == 1 else float(bar["o"]) > stop
+                exit_idx, exit_price, exit_reason = j, (float(bar["o"]) if gap_stop else stop), "STOP_GAP" if gap_stop else "STOP"
                 break
             close_window = [x["c"] for x in rows[max(0, j - 219):j + 1]]
             ema5 = ema(close_window, 5)
