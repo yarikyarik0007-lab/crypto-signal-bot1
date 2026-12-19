@@ -206,7 +206,7 @@ def summarize(trades, days, unresolved, skipped_gap):
         "long_trades": len(by_dir["LONG"]), "long_net_r": round(sum(by_dir["LONG"]), 2),
         "short_trades": len(by_dir["SHORT"]), "short_net_r": round(sum(by_dir["SHORT"]), 2),
         "ema5_exits": sum(x["exit_reason"] == "EMA5_EXIT" for x in rows),
-        "stop_exits": sum(x["exit_reason"] == "STOP" for x in rows),
+        "stop_exits": sum(x["exit_reason"] in ("STOP", "STOP_GAP") for x in rows),
         "time_exits": sum(x["exit_reason"] == "TIME" for x in rows),
         "unresolved": unresolved, "skipped_gap": skipped_gap,
         "robustness_gate": len(rows) >= MIN_TRADES and isinstance(pf, (int, float)) and pf >= 1.05
