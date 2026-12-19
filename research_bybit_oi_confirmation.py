@@ -139,29 +139,42 @@ def summarize_groups(groups, rows_by_coin):
         span = last - first
         split_bounds[coin] = (first + int(span * .60), first + int(span * .80), last)
 
-    for name, split_groups in groups.items():
-        report[name] = {}
-        for group_name, events in split_groups.items():
-            item = {"events": len(events), "coins": len({e["coin"] for e in events}), "horizons": {}}
-            for label, bars in HORIZONS.items():
-                values = []
-                for event in events:
-                    rows = rows_by_coin[event["coin"]]
-                    entry = float(rows[event["index"]]["c"])
-                    exit_price = float(rows[event["index"] + bars]["c"])
-                    values.append(event["direction"] * (exit_price / entry - 1) - ROUND_TRIP_COST)
-                lo, hi = bootstrap_mean_ci(values, seed=SEED + bars + sum(map(ord, group_name)))
-                item["horizons"][label] = {
-                    "n": len(values),
-                    "mean_net_return_pct": round(statistics.mean(values) * 100, 4) if values else None,
-                    "median_net_return_pct": round(statistics.median(values) * 100, 4) if values else None,
-                    "win_rate_pct": round(sum(x > 0 for x in values) / len(values) * 100, 2) if values else None,
-                    "bootstrap_95pct_ci_mean_return_pct": [round(lo * 100, 4), round(hi * 100, 4)] if lo is not None else None,
-                    "positive_ci_lower_bound": bool(lo is not None and lo > 0),
-                }
-            report[name][group_name] = item
-    return report
+    def split_for(event):
+        if event["coin"] not in split_bounds:
+            return None
+        a, b, last = split_bounds[event["coin"]]
+        return assign_chronological_split(event, rows_by_coin[event["coin"]], a, b, last)
 
+    def metrics(events, seed_offset):
+        item = {"events": len(events), "coins": len({e["coin"] for e in events}), "horizons": {}}
+        for label, bars in HORIZONS.items():
+            values = []
+            for event in events:
+                rows = rows_by_coin[event["coin"]]
+                entry = float(rows[event["index"]]["c"])
+                exit_price = float(rows[event["index"] + bars]["c"])
+                values.append(event["direction"] * (exit_price / entry - 1) - ROUND_TRIP_COST)
+            lo, hi = bootstrap_mean_ci(values, seed=SEED + bars + seed_offset)
+            item["horizons"][label] = {
+                "n": len(values),
+                "mean_net_return_pct": round(statistics.mean(values) * 100, 4) if values else None,
+                "median_net_return_pct": round(statistics.median(values) * 100, 4) if values else None,
+                "win_rate_pct": round(sum(x > 0 for x in values) / len(values) * 100, 2) if values else None,
+                "bootstrap_95pct_ci_mean_return_pct": [round(lo * 100, 4), round(hi * 100, 4)] if lo is not None else None,
+                "positive_ci_lower_bound": bool(lo is not None and lo > 0),
+            }
+        return item
+
+    for family, categories in groups.items():
+        report[family] = {}
+        for category_index, (category, events) in enumerate(categories.items()):
+            item = metrics(events, category_index * 100)
+            item["chronological_splits"] = {}
+            for split_index, split in enumerate(("train", "validation", "holdout"), start=1):
+                subset = [event for event in events if split_for(event) == split]
+                item["chronological_splits"][split] = metrics(subset, category_index * 100 + split_index)
+            report[family][category] = item
+    return report
 
 async def run(snapshot_path, binance_metrics_path, output_path, bybit_cache_path):
     with gzip.open(snapshot_path, "rt", encoding="utf-8") as handle:
