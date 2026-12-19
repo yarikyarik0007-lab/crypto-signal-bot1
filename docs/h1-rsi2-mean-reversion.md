@@ -8,7 +8,7 @@ This study tests three predeclared variants on the Binance USD-M official three-
 - Symmetric trend-filtered: the LONG rule above and mirrored SHORT when RSI(2) >= 95, close above EMA(5), close below EMA(200).
 - Symmetric without EMA(200) regime filter: same RSI(2)/EMA(5) triggers in both directions.
 
-All variants use a 2 x ATR(14) stop, enter at the next H1 open, skip an adverse entry gap above 0.25 ATR, exit after a completed close crosses back through EMA(5) (filled at next H1 open), or after 24 H1 bars. Stop is evaluated first on each OHLC bar. Costs are fixed at 0.12% round trip. Funding is included using the existing approximate Binance funding settlement model.
+All variants use a 2 x ATR(14) stop, enter at the next H1 open, skip an adverse entry gap above 0.25 ATR, exit after a completed close crosses back through EMA(5) (filled at next H1 open), or after 24 H1 bars, followed by a fixed four-H1-bar cooldown. Stop is evaluated first on each OHLC bar. Costs are fixed at 0.12% round trip. Funding is included using the existing approximate Binance funding settlement model.
 
 ## Evaluation protocol
 
