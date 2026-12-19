@@ -110,14 +110,13 @@ def signal_at(rows, i, variant):
     return {"direction": direction, "atr": a, "stop_distance": stop_distance, "signal_close": cur["c"]}
 
 
-def funding_r(entry_time, exit_time, direction, entry, stop, events, m15_rows, m15_close_times):
+def funding_r(entry_time, exit_time, direction, entry, stop, events, event_times, m15_rows, m15_close_times):
     risk = abs(entry - stop)
     if risk <= 0:
         return 0.0
     sign = 1 if direction == 1 else -1
     total = 0.0
-    times = [int(x["t"]) for x in events]
-    lo, hi = bisect.bisect_left(times, entry_time), bisect.bisect_right(times, exit_time)
+    lo, hi = bisect.bisect_left(event_times, entry_time), bisect.bisect_right(event_times, exit_time)
     for ev in events[lo:hi]:
         idx = bisect.bisect_right(m15_close_times, int(ev["t"])) - 1
         if idx >= 0:
@@ -129,6 +128,7 @@ def funding_r(entry_time, exit_time, direction, entry, stop, events, m15_rows, m
 def simulate(rows, m15_rows, coin, events, variant, start, end):
     trades, unresolved, skipped_gap = [], 0, 0
     m15_close_times = [int(x["t"]) + M15_MS for x in m15_rows]
+    event_times = [int(x["t"]) for x in events]
     i = max(start, WARMUP)
     while i < end - 2:
         sig = signal_at(rows, i, variant)
@@ -167,7 +167,7 @@ def simulate(rows, m15_rows, coin, events, variant, start, end):
         fee_r = FEE_RATE * entry / abs(entry - stop)
         entry_time = int(entry_bar["t"])
         exit_time = int(rows[exit_idx]["t"])
-        f_r = funding_r(entry_time, exit_time, direction, entry, stop, events, m15_rows, m15_close_times)
+        f_r = funding_r(entry_time, exit_time, direction, entry, stop, events, event_times, m15_rows, m15_close_times)
         net_r = gross_r - fee_r + f_r
         trades.append({
             "coin": coin, "direction": "LONG" if direction == 1 else "SHORT",
