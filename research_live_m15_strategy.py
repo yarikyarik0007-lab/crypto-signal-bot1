@@ -193,7 +193,7 @@ def evaluate(candles, config):
     }
 
 
-def funding_adjustment_r(trade, events, mark_proxy):
+def funding_adjustment_r(trade, events, event_times, mark_proxy):
     entry_time, exit_time = int(trade["entry_time"]), int(trade["exit_time"])
     risk_distance = abs(float(trade["entry"]) - float(trade["stop"]))
     if risk_distance <= 0:
@@ -201,17 +201,17 @@ def funding_adjustment_r(trade, events, mark_proxy):
     close_times, closes = mark_proxy
     sign = 1.0 if trade["direction"] == "LONG" else -1.0
     total = 0.0
-    for event in events:
+    first = bisect.bisect_left(event_times, entry_time)
+    last = bisect.bisect_right(event_times, exit_time)
+    for event in events[first:last]:
         stamp = int(event["t"])
-        if stamp < entry_time or stamp > exit_time:
-            continue
         index = bisect.bisect_right(close_times, stamp) - 1
         if index >= 0:
             total += (-sign * float(event["rate"]) * closes[index]) / risk_distance
     return total
 
 
-def simulate_period(coin, candles, events, start, end, config):
+def simulate_period(coin, candles, events, event_times, mark_proxy, start, end, config):
     trades = []
     unresolved = 0
     i = max(start, WARMUP)
@@ -266,10 +266,7 @@ def simulate_period(coin, candles, events, start, end, config):
             "r_before_funding": net_r,
             "r": net_r,
         }
-        funding_r = funding_adjustment_r(
-            trade, events, ([int(row["t"]) + M15_MS for row in candles],
-                            [float(row["c"]) for row in candles])
-        )
+        funding_r = funding_adjustment_r(trade, events, event_times, mark_proxy)
         trade["funding_proxy_r"] = funding_r
         trade["r"] = net_r + funding_r
         trades.append(trade)
@@ -337,9 +334,16 @@ def evaluate_snapshot(snapshot):
                 "validation": (train_end, validation_end),
             }
             events = snapshot.get("funding", {}).get(coin, [])
+            event_times = [int(event["t"]) for event in events]
+            mark_proxy = (
+                [int(row["t"]) + M15_MS for row in candles],
+                [float(row["c"]) for row in candles],
+            )
             for period, (start, end) in windows.items():
                 period_days = max(1 / 96, (candles[end - 1]["t"] - candles[start]["t"] + M15_MS) / 86_400_000)
-                rows, unresolved = simulate_period(coin, candles, events, start, end, config)
+                rows, unresolved = simulate_period(
+                    coin, candles, events, event_times, mark_proxy, start, end, config
+                )
                 bucket = variant["periods"][period]
                 bucket["trades"].extend(rows)
                 bucket["unresolved"] += unresolved
