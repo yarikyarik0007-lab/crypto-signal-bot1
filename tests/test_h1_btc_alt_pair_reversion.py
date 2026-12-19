@@ -3,7 +3,7 @@ import unittest
 
 from research_h1_btc_alt_pair_reversion import (
     BETA_LOOKBACK, H1_MS, M15_MS, aggregate_h1, beta_at,
-    rolling_beta_and_z_inputs, summarize,
+    rolling_beta_and_z_inputs, summarize, estimated_stop_risk_pct,
 )
 
 
@@ -36,6 +36,12 @@ class PairReversionTests(unittest.TestCase):
         alt_log = [0.3 + 2.0 * x for x in btc_log]
         data = rolling_beta_and_z_inputs(price_rows(alt_log), price_rows(btc_log))
         self.assertAlmostEqual(beta_at(data, BETA_LOOKBACK), 2.0, places=6)
+
+    def test_near_stop_entries_are_rejected_by_minimum_risk_floor(self):
+        near_stop = estimated_stop_risk_pct(3.49, 3.5, 0.01, 1.0)
+        ordinary_entry = estimated_stop_risk_pct(2.0, 3.5, 0.01, 1.0)
+        self.assertLess(near_stop, 0.005)
+        self.assertGreaterEqual(ordinary_entry, 0.005)
 
     def test_empty_sample_never_passes_gate(self):
         result = summarize([], 30, 0, 0)
