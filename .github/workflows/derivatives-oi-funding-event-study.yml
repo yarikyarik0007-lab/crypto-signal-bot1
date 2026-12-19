@@ -39,7 +39,7 @@ jobs:
       - name: Upload research inputs and report
         uses: actions/upload-artifact@v4
         with:
-          name: derivatives-oi-funding-\${{ github.sha }}
+          name: derivatives-oi-funding-${{ github.sha }}
           path: |
             binance-three-year-manifest.json
             binance-oi-metrics-snapshot.json.gz
