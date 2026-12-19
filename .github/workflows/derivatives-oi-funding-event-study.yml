@@ -24,8 +24,16 @@ jobs:
           pip install -r requirements.txt
       - name: Unit tests
         run: python -m unittest tests.test_derivatives_event_study -v
-      - name: Download three-year Binance price and funding snapshot
-        run: python research_three_year_snapshot.py --days 1095 --snapshot binance-three-year-funding-snapshot.json.gz --manifest binance-three-year-manifest.json
+      - name: Reuse frozen three-year Binance price and funding snapshot
+        uses: actions/download-artifact@v4
+        with:
+          name: live-m15-three-year-audit-0d3421092886c21965c498d8a5a817686151b310
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 50516097876
+          path: .
+      - name: Verify frozen snapshot is present
+        run: test -s binance-three-year-funding-snapshot.json.gz
       - name: Run point-in-time OI and funding event study
         run: python research_derivatives_event_study.py --snapshot binance-three-year-funding-snapshot.json.gz --metrics-snapshot binance-oi-metrics-snapshot.json.gz --output binance-derivatives-event-study.json
       - name: Upload research inputs and report
