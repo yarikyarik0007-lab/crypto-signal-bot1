@@ -22,12 +22,13 @@ class BybitOiConfirmationTests(unittest.TestCase):
             {"t": M15_MS, "c": 110},
         ]
         converted = convert_to_notional(candles, [{"t": M15_MS + 1, "oi": 2}])
-        self.assertEqual(converted[0]["oi_value"], 220)
+        self.assertEqual(converted[0]["oi_value"], 200)
 
     def test_alignment_does_not_use_future_or_stale_oi(self):
         candles = [{"t": 0, "o": 10, "h": 11, "l": 9, "c": 10, "v": 1}]
         future = align_bybit_oi(candles, [{"t": M15_MS + 1, "oi": 1, "oi_value": 10}])
-        stale = align_bybit_oi(candles, [{"t": 0, "oi": 1, "oi_value": 10}])
+        stale_candles = [{"t": 2 * M15_MS, "o": 10, "h": 11, "l": 9, "c": 10, "v": 1}]
+        stale = align_bybit_oi(stale_candles, [{"t": 0, "oi": 1, "oi_value": 10}])
         self.assertEqual(future, [])
         self.assertEqual(stale, [])
 
