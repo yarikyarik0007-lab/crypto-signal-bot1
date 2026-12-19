@@ -6,6 +6,9 @@ on:
   pull_request:
     branches:
       - research/live-m15-three-year-audit-v1
+concurrency:
+  group: h1-rsi2-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
   actions: read
