@@ -7,7 +7,7 @@ on:
     branches:
       - research/live-m15-three-year-audit-v1
 concurrency:
-  group: h1-rsi2-${{ github.ref }}
+  group: h1-rsi2-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
