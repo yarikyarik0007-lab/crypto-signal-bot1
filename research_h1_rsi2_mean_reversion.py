@@ -17,7 +17,7 @@ M15_MS = 900_000
 H1_MS = 3_600_000
 DAY_MS = 86_400_000
 FEE_RATE = 0.0012
-WARMUP = 220
+WARMUP = 1000
 MAX_HOLD = 24
 MIN_TRADES = 30
 
@@ -83,7 +83,7 @@ def atr(rows, period=14):
 def signal_at(rows, i, variant):
     if i < WARMUP:
         return None
-    window = rows[max(0, i - 219):i + 1]
+    window = rows[max(0, i - 999):i + 1]
     closes = [x["c"] for x in window]
     cur = rows[i]
     r = rsi2(closes[-3:])
@@ -154,7 +154,7 @@ def simulate(rows, m15_rows, coin, events, variant, start, end):
                 gap_stop = float(bar["o"]) < stop if direction == 1 else float(bar["o"]) > stop
                 exit_idx, exit_price, exit_reason = j, (float(bar["o"]) if gap_stop else stop), "STOP_GAP" if gap_stop else "STOP"
                 break
-            close_window = [x["c"] for x in rows[max(0, j - 219):j + 1]]
+            close_window = [x["c"] for x in rows[max(0, j - 999):j + 1]]
             ema5 = ema(close_window, 5)
             reverted = (bar["c"] >= ema5) if direction == 1 else (bar["c"] <= ema5)
             timed_out = j - i >= MAX_HOLD
