@@ -1,0 +1,43 @@
+name: Time-series momentum 30-day research
+on:
+  push:
+    branches:
+      - research/time-series-momentum-30d-v1
+  pull_request:
+    branches:
+      - research/daily-cross-sectional-momentum-v1
+concurrency:
+  group: time-series-momentum-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  time-series-momentum:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Unit tests
+        run: python -m unittest tests.test_time_series_momentum -v
+      - name: Download three-year Binance snapshot
+        run: python research_three_year_snapshot.py --days 1095 --snapshot binance-three-year-funding-snapshot.json.gz --manifest binance-three-year-manifest.json
+      - name: Run time-series trend study
+        run: python research_time_series_momentum.py --snapshot binance-three-year-funding-snapshot.json.gz --output binance-time-series-momentum.json
+      - name: Upload immutable input and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: time-series-momentum-${{ github.sha }}
+          path: |
+            binance-three-year-funding-snapshot.json.gz
+            binance-three-year-manifest.json
+            binance-time-series-momentum.json
+          if-no-files-found: error
+          retention-days: 30
