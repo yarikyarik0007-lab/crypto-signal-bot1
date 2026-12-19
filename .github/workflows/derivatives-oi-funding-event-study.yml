@@ -1,0 +1,48 @@
+name: Derivatives OI and funding event study
+on:
+  push:
+    branches:
+      - research/derivatives-oi-funding-event-study-v1
+concurrency:
+  group: derivatives-event-study-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  derivatives-event-study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Unit tests
+        run: python -m unittest tests.test_derivatives_event_study -v
+      - name: Reuse frozen three-year Binance price and funding snapshot
+        uses: actions/download-artifact@v4
+        with:
+          name: live-m15-three-year-audit-0d3421092886c21965c498d8a5a817686151b310
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 50516097876
+          path: .
+      - name: Verify frozen snapshot is present
+        run: test -s binance-three-year-funding-snapshot.json.gz
+      - name: Run point-in-time OI and funding event study
+        run: python research_derivatives_event_study.py --snapshot binance-three-year-funding-snapshot.json.gz --metrics-snapshot binance-oi-metrics-snapshot.json.gz --output binance-derivatives-event-study.json
+      - name: Upload research inputs and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: derivatives-oi-funding-${{ github.sha }}
+          path: |
+            binance-three-year-manifest.json
+            binance-oi-metrics-snapshot.json.gz
+            binance-derivatives-event-study.json
+          if-no-files-found: error
+          retention-days: 30
