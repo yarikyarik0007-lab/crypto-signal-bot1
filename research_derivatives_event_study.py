@@ -13,6 +13,7 @@ BASE = "https://data.binance.vision/data/futures/um"
 COINS = ("BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "AVAX", "LINK", "SUI", "ZEC")
 M15_MS = 900_000
 MAX_OI_AGE_MS = 20 * 60_000
+MAX_FUNDING_AGE_MS = 12 * 60 * 60_000
 HORIZONS = {"1h": 4, "4h": 16, "12h": 48}
 ROUND_TRIP_COST = 0.0012
 BOOTSTRAP_REPS = 2000
@@ -135,8 +136,8 @@ def align_point_in_time(candles, metrics, funding):
             continue
         result.append({**candle, "oi": float(oi["oi"]), "oi_value": float(oi["oi_value"]),
                        "oi_age_ms": close_time-int(oi["t"]),
-                       "funding_rate": float(fund["rate"]) if fund else None,
-                       "funding_age_ms": close_time-int(fund["t"]) if fund else None})
+                       "funding_rate": float(fund["rate"]) if fund and close_time-int(fund["t"]) <= MAX_FUNDING_AGE_MS else None,
+                       "funding_age_ms": close_time-int(fund["t"]) if fund and close_time-int(fund["t"]) <= MAX_FUNDING_AGE_MS else None})
     return result
 
 def median(values):
@@ -163,8 +164,6 @@ def build_events(rows, coin):
         # Dropped stale OI rows create gaps; do not treat the next available
         # row as the next 15-minute candle when computing features or returns.
         if not has_contiguous_context(rows, i, 48, max(HORIZONS.values())):
-            continue
-        if any(x is None for x in funding[i-24:i+1]):
             continue
         price_ret_4, oi_ret_4 = closes[i]/closes[i-4]-1, oi[i]/oi[i-4]-1
         vol_base = median(volumes[i-20:i])
@@ -243,7 +242,7 @@ async def run(snapshot_path, metrics_path):
         "generated_utc":dt.datetime.now(dt.timezone.utc).isoformat(),
         "point_in_time_rules":{"oi_timestamp_must_be_at_or_before_m15_close":True,
             "maximum_oi_age_minutes":MAX_OI_AGE_MS/60000,"stale_or_missing_oi_rows_dropped":True,
-            "funding_used_only_after_calc_time":True},
+            "funding_used_only_after_calc_time":True,"maximum_funding_age_hours":MAX_FUNDING_AGE_MS/3_600_000},
         "frozen_definitions":{
             "oi_flush_reclaim":"4-bar price return <= -1.2%, 4-bar OI-value change <= -1.5%, volume >=1.5x prior-20 median, close above prior candle high; LONG event study.",
             "crowded_long_unwind":"positive funding >= trailing 96-bar 75th percentile and >=0.01%, 4-bar price return <=-1%, OI-value change <=-1%; SHORT event study.",
