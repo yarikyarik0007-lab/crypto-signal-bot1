@@ -102,16 +102,20 @@ async def fetch_symbol_metrics(session, coin, start_ms, end_ms, semaphore):
     ]
     # Fetch daily partitions concurrently; missing early-history partitions are
     # expected for symbols listed later and are recorded as coverage gaps.
-    batches = await asyncio.gather(*(download_zip(session, url, semaphore) for url in urls))
     merged = {}
     found = 0
-    for rows in batches:
-        if not rows:
-            continue
-        found += 1
-        for item in parse_metrics_rows(rows, start_ms, end_ms):
-            # Merge by timestamp because daily files can occasionally overlap.
-            merged[item["t"]] = item
+    # Process bounded batches so a three-year, multi-coin download does not
+    # retain thousands of expanded CSV partitions in memory at once.
+    for offset in range(0, len(urls), 100):
+        batch_urls = urls[offset:offset + 100]
+        batches = await asyncio.gather(*(download_zip(session, url, semaphore) for url in batch_urls))
+        for rows in batches:
+            if not rows:
+                continue
+            found += 1
+            for item in parse_metrics_rows(rows, start_ms, end_ms):
+                # Merge by timestamp because daily files can occasionally overlap.
+                merged[item["t"]] = item
     return [merged[t] for t in sorted(merged)], {
         "daily_archives_found": found,
         "daily_archives_requested": len(urls),
