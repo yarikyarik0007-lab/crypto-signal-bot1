@@ -16,3 +16,8 @@ Returns are non-overlapping 3-day portfolio periods, not independent trade legs.
 
 ## Limitations
 Only 11 large-cap contracts; no order-book depth, spread, impact, partial fills, survivorship/universe expansion, margin or liquidation model. Funding uses archive settlement rates, not exact mark-price reconstruction. Research only; no production changes.
+
+
+## Audit correction
+
+The original report used an inverse price ratio for short-side PnL and is superseded. The corrected short return is linear: `1 - exit_price / entry_price`. All previous headline results are provisional and invalid until the corrected CI run produces a replacement artifact.
