@@ -27,6 +27,11 @@ class DerivativesEventStudyTests(unittest.TestCase):
         self.assertTrue(has_contiguous_context(rows,55,48,48))
         rows[60]["t"] += M15
         self.assertFalse(has_contiguous_context(rows,55,48,48))
+    def test_missing_funding_does_not_break_other_event_families(self):
+        rows=[{"t":i*M15,"o":100,"h":101,"l":99,"c":100,"v":100,
+               "oi":1000,"oi_value":1_000_000,"oi_age_ms":1000,
+               "funding_rate":None,"funding_age_ms":None} for i in range(110)]
+        self.assertEqual(build_events(rows,"BTC"),[])
     def test_event_engine_needs_history(self):
         rows=[{"t":i*M15,"o":100,"h":101,"l":99,"c":100,"v":100,"oi":1000,
                "oi_value":1_000_000,"oi_age_ms":1000,"funding_rate":.0001,"funding_age_ms":0} for i in range(50)]
