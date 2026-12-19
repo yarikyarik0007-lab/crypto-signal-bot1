@@ -13,10 +13,11 @@ from aiogram import Bot, Dispatcher, Router, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, BufferedInputFile
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiohttp import web
 from signal_format import format_signal_message
+from signal_chart import render_signal_chart
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
@@ -879,6 +880,7 @@ async def save_live_signal(sig: dict, source: str = "live") -> int:
                     "regime": regime,
                     "reason": reason,
                     "score": score,
+                    "chart_data": sig.get("chart_data"),
                 }
                 await conn.execute("""
                     INSERT INTO outbox (signal_id, kind, payload)
@@ -927,6 +929,24 @@ async def notify_channel(sig: dict) -> bool:
                 "score": sig.get("score"),
                 "reason": sig.get("reason", regime),
             })
+            chart_data = sig.get("chart_data")
+            if chart_data:
+                try:
+                    chart_png = await asyncio.to_thread(
+                        render_signal_chart, coin, direction, entry, sl, tp, chart_data
+                    )
+                    chart_caption = (
+                        f"{coin}USDT · 15м · {direction}\n"
+                        "График в стиле TradingView · данные BingX"
+                    )
+                    await bot.send_photo(
+                        chat_id=SIGNAL_CHANNEL_ID,
+                        photo=BufferedInputFile(chart_png, filename=f"{coin.lower()}-signal.png"),
+                        caption=chart_caption,
+                    )
+                except Exception:
+                    # Chart failure must never suppress delivery of the actual signal text.
+                    logging.exception("Signal chart generation/delivery failed for %s", coin)
             await bot.send_message(chat_id=SIGNAL_CHANNEL_ID, text=text)
         finally:
             await bot.session.close()
