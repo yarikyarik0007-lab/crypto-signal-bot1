@@ -31,7 +31,10 @@ or order execution.
 
 Forward horizons are 1h, 4h and 12h. Net event returns subtract a fixed 0.12%
 round-trip cost. A deterministic bootstrap produces percentile confidence
-intervals for mean returns.
+intervals for mean returns. Events are de-overlapped per coin and event family
+with a 12-hour cooldown. Results are split chronologically 60/20/20 per coin;
+any event whose 12-hour forward window crosses a split boundary is excluded
+from that split, preventing forward-return leakage.
 
 ## Decision gate
 
