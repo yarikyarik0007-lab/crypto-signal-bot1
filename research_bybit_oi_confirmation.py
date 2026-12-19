@@ -15,7 +15,8 @@ from research_derivatives_event_study import (
     align_timestamped_oi, build_events, assign_chronological_split, bootstrap_mean_ci,
 )
 
-BYBIT_BASE = "https://api.bybit.com"
+# Both documented global mainnet REST endpoints; no regional restriction bypass.
+BYBIT_BASES = ("https://api.bybit.com", "https://api.bytick.com")
 PAGE_LIMIT = 200
 REQUEST_PAUSE = 0.35
 MAX_RETRIES = 5
