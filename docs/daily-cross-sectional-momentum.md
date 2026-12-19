@@ -20,3 +20,8 @@ Each training and validation window must have at least 60 rebalance days, PF >= 
 
 ## Limitations
 Only 11 large-cap contracts; no order-book depth, market impact, partial fills, margin/liquidation model, or survivorship/universe expansion audit. Funding archive is timestamp-applied but not exact mark-price reconstruction. Research only; no production changes.
+
+
+## Audit correction
+
+The original report used an inverse price ratio for short-side PnL and is superseded. The corrected short return is linear: `1 - exit_price / entry_price`. All previous headline results are provisional and invalid until a corrected CI run produces a replacement artifact.
