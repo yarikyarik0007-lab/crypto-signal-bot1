@@ -14,5 +14,9 @@ A market-neutral daily cross-sectional momentum portfolio may capture relative s
 ## Promotion gate
 Each training and validation window must have at least 60 rebalance days, PF >= 1.05, positive average daily net return and max drawdown below 25%; cost stress must not reverse the result. A pass is not production approval: it requires independent holdout, portfolio execution review and forward paper validation.
 
+## Metric definitions
+- Profit factor is calculated from the sequence of daily portfolio returns, not individual legs or independent trade records.
+- Compounded return and maximum drawdown are calculated from the daily rebalanced portfolio return series.
+
 ## Limitations
 Only 11 large-cap contracts; no order-book depth, market impact, partial fills, margin/liquidation model, or survivorship/universe expansion audit. Funding archive is timestamp-applied but not exact mark-price reconstruction. Research only; no production changes.
