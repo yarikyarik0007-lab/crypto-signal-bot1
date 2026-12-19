@@ -51,3 +51,16 @@ correct for serial dependence or multiple testing.
 All results remain research-only and promotion_decision=hold. A candidate
 must survive a fresh untouched holdout, an executable portfolio backtest and
 demo forward validation before any production consideration.
+
+
+## Execution status (2026-12-19)
+
+The research runner currently executes on a GitHub-hosted runner in the United
+States. Bybit's official integration guidance states that US IP addresses are
+restricted and return HTTP 403. Both documented global mainnet REST domains
+(`api.bybit.com` and `api.bytick.com`) returned 403 from that runner, so no
+Bybit history was downloaded and **no cross-venue performance result exists**.
+This is a data-access limitation, not a strategy pass or fail. The workflow
+must only be rerun from an environment where Bybit explicitly permits public
+API access; no proxy or geographic restriction bypass is used. See
+[Bybit integration guidance](https://bybit-exchange.github.io/docs/v5/guide).
