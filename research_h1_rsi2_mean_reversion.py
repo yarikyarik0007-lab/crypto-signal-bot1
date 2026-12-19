@@ -19,6 +19,7 @@ DAY_MS = 86_400_000
 FEE_RATE = 0.0012
 WARMUP = 1000
 MAX_HOLD = 24
+COOLDOWN_H1 = 4
 MIN_TRADES = 30
 
 VARIANTS = ("rsi2_long_uptrend", "rsi2_symmetric_trend", "rsi2_symmetric_unfiltered")
@@ -228,7 +229,7 @@ def simulate(rows, m15_rows, coin, events, variant, indicators, start, end):
             "exit_reason": exit_reason, "gross_r": round(gross_r, 5),
             "fee_r": round(fee_r, 5), "funding_proxy_r": round(f_r, 5), "r": round(net_r, 5),
         })
-        i = exit_idx + 1
+        i = exit_idx + COOLDOWN_H1
     return trades, unresolved, skipped_gap
 
 
