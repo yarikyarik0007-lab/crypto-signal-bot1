@@ -87,8 +87,8 @@ def signal_at(rows, i, variant):
     closes = [x["c"] for x in window]
     cur = rows[i]
     r = rsi2(closes[-3:])
-    fast = ema(closes[-5:], 5)
-    slow = ema(closes[-200:], 200)
+    fast = ema(closes, 5)
+    slow = ema(closes, 200)
     a = atr(window[-30:])
     if r is None or fast is None or slow is None or not a or a <= 0:
         return None
@@ -154,7 +154,7 @@ def simulate(rows, m15_rows, coin, events, variant, start, end):
                 exit_idx, exit_price, exit_reason = j, stop, "STOP"
                 break
             close_window = [x["c"] for x in rows[max(0, j - 219):j + 1]]
-            ema5 = ema(close_window[-5:], 5)
+            ema5 = ema(close_window, 5)
             reverted = (bar["c"] >= ema5) if direction == 1 else (bar["c"] <= ema5)
             timed_out = j - i >= MAX_HOLD
             if reverted or timed_out:
