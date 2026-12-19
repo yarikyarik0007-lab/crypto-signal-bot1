@@ -2,7 +2,7 @@ name: H1 BTC-alt pair spread mean-reversion research
 on:
   push:
     branches:
-      - research/h1-btc-alt-pair-reversion-v1
+      - research/h1-pair-risk-normalization-audit-v1
   pull_request:
     branches:
       - research/live-m15-three-year-audit-v1
