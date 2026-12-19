@@ -152,8 +152,9 @@ def percentile(values, q):
 def has_contiguous_context(rows, index, lookback=48, forward=48):
     if index < lookback or index + forward >= len(rows):
         return False
-    return (int(rows[index]["t"]) - int(rows[index-lookback]["t"]) == lookback*M15_MS
-            and int(rows[index+forward]["t"]) - int(rows[index]["t"]) == forward*M15_MS)
+    start, stop = index-lookback, index+forward
+    return all(int(rows[j]["t"]) - int(rows[j-1]["t"]) == M15_MS
+               for j in range(start+1, stop+1))
 
 def build_events(rows, coin):
     events = []
