@@ -80,16 +80,68 @@ def atr(rows, period=14):
     return value
 
 
-def signal_at(rows, i, variant):
+
+def ema_series(values, period):
+    out = [None] * len(values)
+    if len(values) < period:
+        return out
+    value = sum(values[:period]) / period
+    out[period - 1] = value
+    alpha = 2.0 / (period + 1)
+    for i in range(period, len(values)):
+        value += alpha * (values[i] - value)
+        out[i] = value
+    return out
+
+
+def rsi2_series(values):
+    out = [None] * len(values)
+    for i in range(2, len(values)):
+        changes = (values[i - 1] - values[i - 2], values[i] - values[i - 1])
+        gains = sum(max(x, 0.0) for x in changes) / 2.0
+        losses = sum(max(-x, 0.0) for x in changes) / 2.0
+        if losses == 0:
+            out[i] = 100.0 if gains > 0 else 50.0
+        elif gains == 0:
+            out[i] = 0.0
+        else:
+            out[i] = 100.0 - 100.0 / (1.0 + gains / losses)
+    return out
+
+
+def atr_series(rows, period=14):
+    out = [None] * len(rows)
+    tr = [None] * len(rows)
+    for i in range(1, len(rows)):
+        cur, prev = rows[i], rows[i - 1]
+        tr[i] = max(cur["h"] - cur["l"], abs(cur["h"] - prev["c"]), abs(cur["l"] - prev["c"]))
+    if len(rows) <= period:
+        return out
+    value = sum(tr[1:period + 1]) / period
+    out[period] = value
+    for i in range(period + 1, len(rows)):
+        value = (value * (period - 1) + tr[i]) / period
+        out[i] = value
+    return out
+
+
+def prepare_indicators(rows):
+    closes = [float(x["c"]) for x in rows]
+    return {
+        "ema5": ema_series(closes, 5),
+        "ema200": ema_series(closes, 200),
+        "rsi2": rsi2_series(closes),
+        "atr14": atr_series(rows, 14),
+    }
+
+def signal_at(rows, i, variant, indicators):
     if i < WARMUP:
         return None
-    window = rows[max(0, i - 999):i + 1]
-    closes = [x["c"] for x in window]
     cur = rows[i]
-    r = rsi2(closes[-3:])
-    fast = ema(closes, 5)
-    slow = ema(closes, 200)
-    a = atr(window[-30:])
+    r = indicators["rsi2"][i]
+    fast = indicators["ema5"][i]
+    slow = indicators["ema200"][i]
+    a = indicators["atr14"][i]
     if r is None or fast is None or slow is None or not a or a <= 0:
         return None
     long_ok = r <= 5.0 and cur["c"] < fast
@@ -125,13 +177,13 @@ def funding_r(entry_time, exit_time, direction, entry, stop, events, event_times
     return total
 
 
-def simulate(rows, m15_rows, coin, events, variant, start, end):
+def simulate(rows, m15_rows, coin, events, variant, indicators, start, end):
     trades, unresolved, skipped_gap = [], 0, 0
     m15_close_times = [int(x["t"]) + M15_MS for x in m15_rows]
     event_times = [int(x["t"]) for x in events]
     i = max(start, WARMUP)
     while i < end - 2:
-        sig = signal_at(rows, i, variant)
+        sig = signal_at(rows, i, variant, indicators)
         if sig is None:
             i += 1
             continue
@@ -154,8 +206,7 @@ def simulate(rows, m15_rows, coin, events, variant, start, end):
                 gap_stop = float(bar["o"]) < stop if direction == 1 else float(bar["o"]) > stop
                 exit_idx, exit_price, exit_reason = j, (float(bar["o"]) if gap_stop else stop), "STOP_GAP" if gap_stop else "STOP"
                 break
-            close_window = [x["c"] for x in rows[max(0, j - 999):j + 1]]
-            ema5 = ema(close_window, 5)
+            ema5 = indicators["ema5"][j]
             reverted = (bar["c"] >= ema5) if direction == 1 else (bar["c"] <= ema5)
             timed_out = j - i >= MAX_HOLD
             if reverted or timed_out:
@@ -231,10 +282,11 @@ def run_snapshot(snapshot):
             cuts = {"train_early": (WARMUP, train_mid), "train_late": (train_mid, train_end),
                     "validation": (train_end, validation_end)}
             events = snapshot.get("funding", {}).get(coin, [])
+            indicators = prepare_indicators(h1)
             coin_reports[coin] = {}
             for name, (start, end) in cuts.items():
                 days = max(1 / 24, (h1[end - 1]["t"] - h1[start]["t"] + H1_MS) / DAY_MS)
-                trades, unresolved, skipped = simulate(h1, m15, coin, events, variant, start, end)
+                trades, unresolved, skipped = simulate(h1, m15, coin, events, variant, indicators, start, end)
                 periods[name]["trades"].extend(trades)
                 periods[name]["unresolved"] += unresolved
                 periods[name]["skipped_gap"] += skipped
