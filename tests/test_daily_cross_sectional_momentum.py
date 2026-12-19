@@ -2,8 +2,8 @@ import unittest
 from research_daily_cross_sectional_momentum import aggregate_daily, funding_return, summarize
 
 class DailyMomentumTests(unittest.TestCase):
-    def test_requires_complete_24_hour_day(self):
-        rows=[{"t":i*3600000,"o":100+i,"h":102+i,"l":99+i,"c":101+i} for i in range(24)]
+    def test_requires_complete_24_hour_day_of_96_m15_bars(self):
+        rows=[{"t":i*900000,"o":100+i,"h":102+i,"l":99+i,"c":101+i} for i in range(96)]
         self.assertEqual(len(aggregate_daily(rows)),1)
         self.assertEqual(len(aggregate_daily(rows[:-1])),0)
     def test_funding_signs(self):
