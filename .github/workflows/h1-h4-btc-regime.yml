@@ -1,0 +1,43 @@
+name: H1 entry H4 trend BTC regime research
+on:
+  push:
+    branches:
+      - research/h1-h4-btc-regime-v1
+  pull_request:
+    branches:
+      - research/xsec-momentum-3day-hold-v1
+concurrency:
+  group: h1-h4-btc-regime-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  h1-h4-btc-regime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Unit tests
+        run: python -m unittest tests.test_research_h1_h4_btc_regime -v
+      - name: Download three-year Binance snapshot
+        run: python research_three_year_snapshot.py --days 1095 --snapshot binance-three-year-funding-snapshot.json.gz --manifest binance-three-year-manifest.json
+      - name: Run H1/H4/BTC regime study
+        run: python research_h1_h4_btc_regime.py --snapshot binance-three-year-funding-snapshot.json.gz --output binance-h1-h4-btc-regime.json
+      - name: Upload immutable input and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: h1-h4-btc-regime-${{ github.sha }}
+          path: |
+            binance-three-year-funding-snapshot.json.gz
+            binance-three-year-manifest.json
+            binance-h1-h4-btc-regime.json
+          if-no-files-found: error
+          retention-days: 30
