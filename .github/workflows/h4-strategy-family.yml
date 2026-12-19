@@ -3,6 +3,9 @@ on:
   push:
     branches:
       - research/h4-strategy-family-v1
+  pull_request:
+    branches:
+      - research/three-year-funding-validation-v1
 permissions:
   contents: read
   actions: read
