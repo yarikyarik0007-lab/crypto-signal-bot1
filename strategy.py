@@ -65,9 +65,14 @@ def apply(g):
             seg = prev[i-2:i+3]
             if prev[i]["h"] == max(c["h"] for c in seg): levels.append(prev[i]["h"])
             if prev[i]["l"] == min(c["l"] for c in seg): levels.append(prev[i]["l"])
+        fib_levels = []
         if (d == 1 and lo < hi) or (d == -1 and hi < lo):   # Фибоначчи 0.5 и 0.618
             base = top if d == 1 else bot
-            levels += [base - d * (top - bot) * x for x in (0.5, 0.618)]
+            fib_levels = [
+                {"ratio": ratio, "price": base - d * (top - bot) * ratio}
+                for ratio in (0.5, 0.618)
+            ]
+            levels += [item["price"] for item in fib_levels]
         touch = s["l"] if d == 1 else s["h"]
         hit = [x for x in levels if (touch - x) * d <= x * 0.002 and (s["c"] - x) * d > 0
                and abs(touch - x) <= x * 0.004]
@@ -106,7 +111,15 @@ def apply(g):
         return {"direction": "LONG" if d == 1 else "SHORT", "entry_price": price,
                 "sl_price": price - d * dist, "tp_price": price + d * dist * 2, "rr": 2.0,
                 "regime": "TREND_UP" if d == 1 else "TREND_DOWN",
-                "reason": "15м отскок от уровня, объём, " + ", ".join(names)}
+                "reason": "15м отскок от уровня, объём, " + ", ".join(names),
+                "chart_data": {
+                    "candles": k[-80:],
+                    "zone_level": level,
+                    "zone_type": "SUPPORT" if d == 1 else "RESISTANCE",
+                    "swing_high": top,
+                    "swing_low": bot,
+                    "fib_levels": fib_levels,
+                }}
 
     def outcome(direction, entry, stop, take, c):
         d = 1 if direction == "LONG" else -1
