@@ -24,7 +24,15 @@ jobs:
           pip install -r requirements.txt
       - name: Unit tests
         run: python -m unittest tests.test_derivatives_event_study tests.test_bybit_oi_confirmation -v
-      - name: Reuse frozen Binance three-year price, funding and OI snapshot
+      - name: Reuse frozen Binance three-year price and funding snapshot
+        uses: actions/download-artifact@v4
+        with:
+          name: live-m15-three-year-audit-0d3421092886c21965c498d8a5a817686151b310
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 50516097876
+          path: .
+      - name: Download frozen Binance OI metrics snapshot
         uses: actions/download-artifact@v4
         with:
           name: derivatives-oi-funding-54a91ddcbd9cdfd04b8e712767d7954a4e4203a3
