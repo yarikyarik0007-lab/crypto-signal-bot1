@@ -1,5 +1,5 @@
 import unittest
-from research_derivatives_event_study import align_point_in_time, bootstrap_mean_ci, build_events, has_contiguous_context, parse_metrics_rows
+from research_derivatives_event_study import align_point_in_time, assign_chronological_split, bootstrap_mean_ci, build_events, has_contiguous_context, parse_metrics_rows
 M15=900_000
 
 class DerivativesEventStudyTests(unittest.TestCase):
@@ -32,6 +32,12 @@ class DerivativesEventStudyTests(unittest.TestCase):
                "oi":1000,"oi_value":1_000_000,"oi_age_ms":1000,
                "funding_rate":None,"funding_age_ms":None} for i in range(110)]
         self.assertEqual(build_events(rows,"BTC"),[])
+    def test_split_drops_event_whose_forward_horizon_crosses_boundary(self):
+        rows=[{"t":i*M15} for i in range(120)]
+        event={"index":55}
+        self.assertEqual(assign_chronological_split(event,rows,60*M15,90*M15,119*M15),None)
+        event={"index":5}
+        self.assertEqual(assign_chronological_split(event,rows,60*M15,90*M15,119*M15),"train")
     def test_event_engine_needs_history(self):
         rows=[{"t":i*M15,"o":100,"h":101,"l":99,"c":100,"v":100,"oi":1000,
                "oi_value":1_000_000,"oi_age_ms":1000,"funding_rate":.0001,"funding_age_ms":0} for i in range(50)]
