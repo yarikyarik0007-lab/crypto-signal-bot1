@@ -175,7 +175,7 @@ def build_events(rows, coin):
         if price_ret_4 <= -.012 and oi_ret_4 <= -.015 and vol_ratio >= 1.5 and closes[i] > highs[i-1]:
             events.append({"coin":coin,"index":i,"time":int(rows[i]["t"]),"event":"oi_flush_reclaim","direction":1,
                            "oi_change_1h":oi_ret_4,"price_change_1h":price_ret_4,"volume_ratio":vol_ratio,"funding":funding_now})
-        if funding_q75 is not None and funding_now >= max(.0001,funding_q75) and price_ret_4 <= -.01 and oi_ret_4 <= -.01:
+        if funding_now is not None and funding_q75 is not None and funding_now >= max(.0001,funding_q75) and price_ret_4 <= -.01 and oi_ret_4 <= -.01:
             events.append({"coin":coin,"index":i,"time":int(rows[i]["t"]),"event":"crowded_long_unwind","direction":-1,
                            "oi_change_1h":oi_ret_4,"price_change_1h":price_ret_4,"volume_ratio":vol_ratio,"funding":funding_now})
         oi_range = (max(oi[i-24:i])-min(oi[i-24:i]))/median(oi[i-24:i])
