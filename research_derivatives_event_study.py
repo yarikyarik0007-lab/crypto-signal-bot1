@@ -204,6 +204,18 @@ def bootstrap_mean_ci(values, reps=BOOTSTRAP_REPS, seed=SEED):
     means = [sum(values[rng.randrange(n)] for _ in range(n))/n for _ in range(reps)]
     return percentile(means,.025), percentile(means,.975)
 
+def assign_chronological_split(event, rows, train_end, validation_end, last_time):
+    start_time = int(rows[event["index"]]["t"])
+    end_time = int(rows[event["index"] + max(HORIZONS.values())]["t"])
+    if start_time < train_end and end_time < train_end:
+        return "train"
+    if start_time >= train_end and end_time < validation_end:
+        return "validation"
+    if start_time >= validation_end and end_time <= last_time:
+        return "holdout"
+    # Drop events whose forward horizon crosses a split boundary.
+    return None
+
 def summarize(events, rows_by_coin):
     report = {}
     split_bounds = {}
@@ -215,8 +227,7 @@ def summarize(events, rows_by_coin):
         split_bounds[coin] = (first + int(span*.60), first + int(span*.80), last)
     def split_for(event):
         a,b,last = split_bounds[event["coin"]]
-        stamp = int(event["time"])
-        return "train" if stamp < a else ("validation" if stamp < b else "holdout")
+        return assign_chronological_split(event, rows_by_coin[event["coin"]], a, b, last)
     def returns_for(subset, bars):
         values=[]
         for event in subset:
