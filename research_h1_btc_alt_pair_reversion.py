@@ -15,6 +15,8 @@ BETA_LOOKBACK = 720
 Z_LOOKBACK = 168
 ENTRY_Z = 2.0
 ENTRY_Z_OPEN = 1.8
+MAX_ENTRY_Z = 2.75
+MIN_RISK_PCT = 0.005  # 0.50% of gross notional; avoid near-stop entries and explosive R scaling.
 EXIT_Z = 0.5
 STOP_Z = 3.5
 MAX_HOLD = 72
@@ -151,16 +153,21 @@ def simulate_pair(alt, btc, coin, snapshot, start, end):
         entry_idx = i + 1
         spread_entry = math.log(float(alt[entry_idx]["o"])) - beta * math.log(float(btc[entry_idx]["o"]))
         z_entry = (spread_entry - mean) / std
-        if side == -1 and not (ENTRY_Z_OPEN <= z_entry < STOP_Z):
+        if side == -1 and not (ENTRY_Z_OPEN <= z_entry <= MAX_ENTRY_Z):
             skipped += 1
             i += 1
             continue
-        if side == 1 and not (-STOP_Z < z_entry <= -ENTRY_Z_OPEN):
+        if side == 1 and not (-MAX_ENTRY_Z <= z_entry <= -ENTRY_Z_OPEN):
             skipped += 1
             i += 1
             continue
         stop_level = STOP_Z if side == -1 else -STOP_Z
         target_level = EXIT_Z if side == -1 else -EXIT_Z
+        risk_pct = abs(stop_level - z_entry) * std / (1.0 + beta)
+        if not math.isfinite(risk_pct) or risk_pct < MIN_RISK_PCT:
+            skipped += 1
+            i += 1
+            continue
         exit_idx = None
         exit_reason = None
         last_j = min(end - 2, entry_idx + MAX_HOLD - 1)
@@ -190,10 +197,6 @@ def simulate_pair(alt, btc, coin, snapshot, start, end):
             alt_events, btc_events, alt_times, btc_times,
         )
         fee_pct = FEE_RATE
-        risk_pct = abs(stop_level - z_entry) * std / weight_scale
-        if risk_pct <= 0 or not math.isfinite(risk_pct):
-            i = exit_idx + COOLDOWN
-            continue
         net_pct = gross_pct - fee_pct + funding_pct
         r_value = net_pct / risk_pct
         trades.append({
@@ -227,6 +230,10 @@ def summarize(trades, days, unresolved, skipped):
         "profit_factor": round(pf, 3) if isinstance(pf, (int, float)) else pf,
         "total_r": round(sum(vals), 2), "avg_r": round(sum(vals) / len(vals), 4) if vals else None,
         "max_drawdown_trade_sequence_r": round(dd, 2),
+        "median_stop_risk_pct": round(sorted(float(x["risk_pct"]) for x in rows)[len(rows)//2], 5) if rows else None,
+        "min_stop_risk_pct": round(min(float(x["risk_pct"]) for x in rows), 5) if rows else None,
+        "max_abs_trade_r": round(max((abs(x) for x in vals), default=0.0), 3),
+        "total_net_pct_non_compounded": round(sum(float(x["net_pct"]) for x in rows), 4),
         "signals_per_day": round(len(rows) / days, 3) if days else None,
         "positive_pairs": sum(x > 0 for x in by_pair.values()), "pairs_with_trades": len(by_pair),
         "mean_reversion_exits": sum(x["exit_reason"] == "MEAN_REVERSION" for x in rows),
@@ -270,7 +277,11 @@ def run_snapshot(snapshot):
     result = {}
     for name, bucket in periods.items():
         result[name] = summarize(bucket["trades"], bucket["days"] or 1.0, bucket["unresolved"], bucket["skipped"])
+    promotion_gate = all(result[name]["robustness_gate"] for name in ("train_early", "train_late", "validation"))
     return {
+        "candidate_decision": "hold_for_independent_review" if promotion_gate else "reject",
+        "promotion_gate": promotion_gate,
+        "promotion_gate_rule": "All train_early, train_late, and validation windows must independently pass the PF/trade-count/positive-R/four-profitable-pairs gate.",
         "source": "Binance USD-M official three-year M15 klines and funding archive; complete aligned H1 bars",
         "symbols": sorted(aligned), "pairs": [f"{x}/BTC" for x in sorted(aligned) if x != "BTC"],
         "common_start_utc": __import__("datetime").datetime.fromtimestamp(times[0]/1000, __import__("datetime").timezone.utc).isoformat(),
@@ -279,12 +290,12 @@ def run_snapshot(snapshot):
         "rules": {
             "beta": "Rolling 720 H1 log returns OLS beta of altcoin on BTC; beta accepted only in [0.2, 3.0].",
             "spread": "log(alt close) - beta * log(BTC close); rolling prior 168 H1 bars mean and population standard deviation, excluding current bar.",
-            "entry": "At signal close |z| >= 2.0; enter next H1 open only if z remains beyond +/-1.8 and inside +/-3.5.",
+            "entry": "At signal close |z| >= 2.0; enter next H1 open only if |z| is in [1.8, 2.75]. Reject entries with estimated gross-notional stop risk below 0.50%.",
             "position": "Dollar-neutral gross notional weights 1/(1+beta) alt and beta/(1+beta) BTC; long spread when z <= -2, short spread when z >= +2.",
             "exit": "Close-based z target +/-0.5, stop +/-3.5, or 72 H1 bars; fill both legs at next H1 open; 4 H1-bar cooldown.",
             "costs": "0.12% round-trip cost on total gross notional plus both legs' historical funding cashflows.",
         },
-        "execution": "H1 close signals, next H1 open entries/exits, close-based stop/target, no intrabar stop execution. PnL is log-spread approximation, normalized by fixed entry z-to-stop risk.",
+        "execution": "H1 close signals, next H1 open entries/exits, close-based stop/target, no intrabar stop execution. PnL is log-spread approximation, normalized by entry z-to-stop risk with a 0.50% gross-notional minimum; entries closer than that minimum are skipped.",
         "limitations": [
             "Rolling beta and z-score spread are statistical proxies; no formal cointegration/stationarity test is included.",
             "Funding cashflow uses archived rates and fixed entry hedge weights; exact mark-price and intra-interval hedge rebalancing are not modeled.",
