@@ -3,9 +3,6 @@ on:
   push:
     branches:
       - research/derivatives-oi-funding-event-study-v1
-  pull_request:
-    branches:
-      - research/h1-failed-breakout-reversal-v1
 permissions:
   contents: read
   actions: read
