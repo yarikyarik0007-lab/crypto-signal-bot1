@@ -11,6 +11,11 @@ COSTS=(0.0012,0.0018,0.0024)
 TOP_N=2
 MIN_ASSETS=8
 
+def short_price_return(entry_price, exit_price):
+    if entry_price <= 0 or exit_price <= 0:
+        raise ValueError('prices must be positive')
+    return 1.0 - exit_price / entry_price
+
 def portfolio_period(aligned,funding,start,end,cost):
     coins=sorted(aligned); rows=[]
     n=min(len(v) for v in aligned.values())
@@ -39,7 +44,7 @@ def portfolio_period(aligned,funding,start,end,cost):
             long_returns.append(raw+funding_return(funding,coin,bars[entry_i]["t"],bars[exit_i]["t"],1))
         for coin in shorts:
             bars=aligned[coin]
-            raw=bars[entry_i]["o"]/bars[exit_i]["o"]-1.0
+            raw=short_price_return(bars[entry_i]["o"],bars[exit_i]["o"])
             short_returns.append(raw+funding_return(funding,coin,bars[entry_i]["t"],bars[exit_i]["t"],-1))
         gross=0.5*(sum(long_returns)/TOP_N+sum(short_returns)/TOP_N)
         rows.append({"signal_time":int(aligned[coins[0]][i]["t"]),"entry_time":int(aligned[coins[0]][entry_i]["t"]),"exit_time":int(aligned[coins[0]][exit_i]["t"]),"longs":longs,"shorts":shorts,"gross_return_pct":round(gross*100,6),"cost_pct":round(cost*100,5),"net_return_pct":round((gross-cost)*100,6)})
