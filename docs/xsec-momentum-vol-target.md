@@ -5,3 +5,8 @@ Fixed hypothesis: preserve the 7-day volatility-normalized cross-sectional ranki
 Chronological 60/20/20 split with early/late training and validation. Final 20% remains untouched. Promotion gate: at least 20 periods in each segment, PF >= 1.05, positive mean 3-day net return, max drawdown <25%, and no sign reversal under fee stress.
 
 No parameter sweep. Daily OHLC execution proxy; no spread/depth/impact/partial fills, margin/liquidation or intraperiod mark-to-market. Funding is timestamp-applied, not exact mark-price reconstruction. 11 large-cap contracts only. Research only; no production changes.
+
+
+## Audit correction
+
+The short-side price PnL uses the linear return `1 - exit_price / entry_price`, not the inverse price ratio. The original uncorrected artifact is superseded and must not be used. CI is rerun after this correction; all previous headline results are provisional and invalid until the corrected run completes.
