@@ -2,7 +2,7 @@
 from __future__ import annotations
 import argparse, datetime as dt, gzip, json, math
 from pathlib import Path
-H1_MS=3600000
+M15_MS=900000
 DAY_MS=86400000
 LOOKBACKS=(3,7,14)
 TOP_N=2
@@ -16,8 +16,8 @@ def aggregate_daily(candles):
     out=[]
     for day,rows in sorted(grouped.items()):
         rows.sort(key=lambda x:int(x["t"]))
-        expected=[day*DAY_MS+j*H1_MS for j in range(24)]
-        if len(rows)!=24 or [int(x["t"]) for x in rows]!=expected: continue
+        expected=[day*DAY_MS+j*M15_MS for j in range(96)]
+        if len(rows)!=96 or [int(x["t"]) for x in rows]!=expected: continue
         out.append({"t":day*DAY_MS,"o":float(rows[0]["o"]),"h":max(float(x["h"]) for x in rows),"l":min(float(x["l"]) for x in rows),"c":float(rows[-1]["c"])})
     return out
 
