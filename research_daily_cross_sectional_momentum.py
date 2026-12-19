@@ -30,6 +30,11 @@ def funding_return(events,coin,entry_ms,exit_ms,side):
 
 def bars_time(aligned,coin,i): return int(aligned[coin][i]["t"])
 
+def short_price_return(entry_price, exit_price):
+    if entry_price <= 0 or exit_price <= 0:
+        raise ValueError('prices must be positive')
+    return 1.0 - exit_price / entry_price
+
 def portfolio_period(aligned,funding,start,end,lookback,cost):
     coins=sorted(aligned); rows=[]
     for i in range(max(start,max(LOOKBACKS)+VOL_LOOKBACK),min(end-2,min(len(v) for v in aligned.values())-2)):
@@ -55,7 +60,7 @@ def portfolio_period(aligned,funding,start,end,lookback,cost):
             long_returns.append(raw+funding_return(funding,coin,bars[entry_i]["t"],bars[exit_i]["t"],1))
         for coin in shorts:
             bars=aligned[coin]
-            raw=bars[entry_i]["o"]/bars[exit_i]["o"]-1.0
+            raw=short_price_return(bars[entry_i]["o"],bars[exit_i]["o"])
             short_returns.append(raw+funding_return(funding,coin,bars[entry_i]["t"],bars[exit_i]["t"],-1))
         gross=0.5*(sum(long_returns)/TOP_N+sum(short_returns)/TOP_N)
         rows.append({"signal_time":bars_time(aligned,coins[0],i),"entry_time":bars_time(aligned,coins[0],entry_i),"exit_time":bars_time(aligned,coins[0],exit_i),"longs":longs,"shorts":shorts,"gross_return_pct":round(gross*100,5),"cost_pct":round(cost*100,5),"net_return_pct":round((gross-cost)*100,5)})
