@@ -1,0 +1,62 @@
+name: Bybit OI cross-venue confirmation study
+on:
+  push:
+    branches:
+      - research/bybit-oi-cross-venue-confirmation-v1
+concurrency:
+  group: bybit-oi-confirmation-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  bybit-oi-confirmation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Unit tests
+        run: python -m unittest tests.test_derivatives_event_study tests.test_bybit_oi_confirmation -v
+      - name: Reuse frozen Binance three-year price and funding snapshot
+        uses: actions/download-artifact@v4
+        with:
+          name: live-m15-three-year-audit-0d3421092886c21965c498d8a5a817686151b310
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 50516097876
+          path: .
+      - name: Download frozen Binance OI metrics snapshot
+        uses: actions/download-artifact@v4
+        with:
+          name: derivatives-oi-funding-54a91ddcbd9cdfd04b8e712767d7954a4e4203a3
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 50529148978
+          path: .
+      - name: Verify frozen inputs
+        run: |
+          test -s binance-three-year-funding-snapshot.json.gz
+          test -s binance-oi-metrics-snapshot.json.gz
+      - name: Fetch Bybit OI and test cross-venue confirmation
+        run: |
+          python research_bybit_oi_confirmation.py \
+            --snapshot binance-three-year-funding-snapshot.json.gz \
+            --binance-metrics binance-oi-metrics-snapshot.json.gz \
+            --output bybit-oi-confirmation.json \
+            --bybit-cache bybit-oi-15m-cache.json.gz
+      - name: Upload Bybit data and confirmation report
+        uses: actions/upload-artifact@v4
+        with:
+          name: bybit-oi-confirmation-${{ github.sha }}
+          path: |
+            bybit-oi-confirmation.json
+            bybit-oi-15m-cache.json.gz
+          if-no-files-found: error
+          retention-days: 30
