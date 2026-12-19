@@ -1,7 +1,7 @@
 """Research-only Binance USD-M open-interest/funding event study.
 
 No production imports, signal publishing, account access, or order execution.
-Features are point-in-time aligned: an OI observation is usable only after its
+Features are timestamp-aligned aligned: an OI observation is usable only after its
 published timestamp and only while <=20 minutes old at the M15 close.
 """
 from __future__ import annotations
@@ -18,6 +18,13 @@ HORIZONS = {"1h": 4, "4h": 16, "12h": 48}
 ROUND_TRIP_COST = 0.0012
 BOOTSTRAP_REPS = 2000
 SEED = 20261219
+ARCHIVE_PROVENANCE = {
+    "observation_timestamp_available": True,
+    "archive_publication_timestamp_available": False,
+    "historical_availability_verified": False,
+    "strict_point_in_time_claim_supported": False,
+    "note": "create_time is an observation label; archive publication/availability time and historical backfill lineage are not established by this dataset."
+}
 
 def month_starts(start, end):
     cur = dt.datetime(start.year, start.month, 1, tzinfo=dt.timezone.utc)
@@ -60,7 +67,7 @@ def parse_metrics_rows(rows, start_ms, end_ms):
             continue
         # Keep the latest observation per upcoming M15 close bucket.
         # Binance metrics are 5-minute rows; this cuts memory while preserving
-        # the last point-in-time observation available to each M15 candle.
+        # the last timestamp-aligned observation available to each M15 candle.
         bucket = (stamp + M15_MS - 1) // M15_MS
         if bucket not in out or stamp > out[bucket]["t"]:
             out[bucket] = {"t": stamp, "oi": oi, "oi_value": oi_value}
@@ -122,7 +129,7 @@ async def fetch_symbol_metrics(session, coin, start_ms, end_ms, semaphore):
         "daily_archives_requested": len(urls),
     }
 
-def align_point_in_time(candles, metrics, funding):
+def align_timestamped_oi(candles, metrics, funding):
     result, mi, fi = [], -1, -1
     for candle in candles:
         close_time = int(candle["t"]) + M15_MS
@@ -277,7 +284,7 @@ async def run(snapshot_path, metrics_path):
         fetched=await asyncio.gather(*(fetch_symbol_metrics(session,c,start_ms,end_ms,semaphore) for c in all_candles))
     for coin,(metrics,archive_info) in zip(all_candles,fetched):
         metrics_snapshot[coin]=metrics
-        aligned=align_point_in_time(all_candles[coin],metrics,all_funding.get(coin,[]))
+        aligned=align_timestamped_oi(all_candles[coin],metrics,all_funding.get(coin,[]))
         rows_by_coin[coin]=aligned
         symbol_events=build_events(aligned,coin); events.extend(symbol_events)
         ages=[r["oi_age_ms"] for r in aligned]
@@ -291,9 +298,10 @@ async def run(snapshot_path, metrics_path):
         "production_eligible":False,"promotion_decision":"hold",
         "source":"Binance USD-M public data archive (M15 klines, fundingRate, metrics)",
         "generated_utc":dt.datetime.now(dt.timezone.utc).isoformat(),
-        "point_in_time_rules":{"oi_timestamp_must_be_at_or_before_m15_close":True,
-            "maximum_oi_age_minutes":MAX_OI_AGE_MS/60000,"stale_or_missing_oi_rows_dropped":True,
-            "funding_used_only_after_calc_time":True,"maximum_funding_age_hours":MAX_FUNDING_AGE_MS/3_600_000},
+        "timestamp_alignment_rules":{"oi_observation_timestamp_must_be_at_or_before_m15_close":True,
+            "maximum_oi_observation_age_minutes":MAX_OI_AGE_MS/60000,"stale_or_missing_oi_rows_dropped":True,
+            "funding_observation_used_only_after_calc_time":True,"maximum_funding_observation_age_hours":MAX_FUNDING_AGE_MS/3_600_000},
+        "archive_provenance":ARCHIVE_PROVENANCE,
         "frozen_definitions":{
             "oi_flush_reclaim":"4-bar price return <= -1.2%, 4-bar OI-value change <= -1.5%, volume >=1.5x prior-20 median, close above prior candle high; LONG event study.",
             "crowded_long_unwind":"positive funding >= trailing 96-bar 75th percentile and >=0.01%, 4-bar price return <=-1%, OI-value change <=-1%; SHORT event study.",
@@ -305,7 +313,8 @@ async def run(snapshot_path, metrics_path):
             "Event-study forward returns overlap and are not an executable portfolio backtest.",
             "No slippage beyond fixed 0.12% round-trip cost, order-book depth, liquidation tiers, partial fills, or portfolio concurrency.",
             "Bootstrap intervals do not correct for multiple hypothesis testing or serial dependence.",
-            "No parameter tuning on these results; follow-up requires a fresh untouched holdout and independent venue validation."]}
+            "No parameter tuning on these results; follow-up requires a fresh untouched holdout and independent venue validation.",
+            "Historical metrics archive publication/availability timestamps and backfill lineage are not verified; timestamp alignment is not proof the observation was tradable in real time."]}
 
 def main():
     parser=argparse.ArgumentParser()
