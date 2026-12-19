@@ -12,10 +12,20 @@ or order execution.
 - Binance USD-M metrics archive: \`sum_open_interest\` and
   \`sum_open_interest_value\`; monthly archive is preferred, daily archives are
   used only when a monthly partition is missing.
-- OI is joined to each M15 bar only when its observation timestamp is at or
-  before that bar's close and its age is no more than 20 minutes. Missing or
-  stale OI rows are excluded.
-- Funding is only visible after its archive calculation/settlement timestamp.
+- OI is joined to each M15 bar only when its `create_time` observation label is
+  at or before that bar's close and its age is no more than 20 minutes. Missing
+  or stale OI rows are excluded. This is timestamp alignment, **not proof of
+  real-time availability**.
+- The daily metrics archive does not provide a verified historical publication
+  timestamp or complete backfill lineage in this pipeline. Binance public-data
+  discussions document open questions about metrics timestamp semantics and
+  archive re-publication: [issue #509](https://github.com/binance/binance-public-data/issues/509)
+  and [issue #558](https://github.com/binance/binance-public-data/issues/558).
+  Therefore the study cannot claim strict point-in-time validity; observations
+  may have been published or revised after the labelled time.
+- Funding is only aligned after its archive calculation/settlement timestamp,
+  but its own archive publication provenance is also not a complete real-time
+  availability audit.
 
 ## Frozen event definitions
 
@@ -45,8 +55,17 @@ correct for serial dependence or multiple testing. A later strategy proposal
 must use a fresh untouched holdout, independent venue data, executable
 portfolio simulation and demo forward validation before any production change.
 
-## Important implementation note
+## Data-provenance gate
 
-Binance archive partitions and CSV schema can change. The workflow fails rather
-than promoting a partial dataset. Inspect per-symbol coverage and archive
-fallback counts in the uploaded artifact before interpreting any result.
+The current OI archive has observation labels but no verified publication-time
+field in this pipeline. The Binance public-data repository has open discussions
+about historical `create_time` semantics, unit provenance and re-publication
+of already-published daily metrics (#509 and #558). Until those questions are
+resolved or an independently timestamped real-time feed is replayed, this
+dataset is **not a strict point-in-time backtest input**. Results are useful
+only as retrospective event associations and must not be used to claim a
+tradable edge.
+
+The workflow fails rather than promoting a partial dataset. Inspect per-symbol
+coverage and archive fallback counts in the uploaded artifact before
+interpreting any result.
