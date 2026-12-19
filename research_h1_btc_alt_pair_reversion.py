@@ -121,6 +121,11 @@ def funding_cashflow_pct(entry_time, exit_time, side, beta, alt_events, btc_even
     return total
 
 
+def estimated_stop_risk_pct(z_entry, stop_level, std, beta):
+    """Estimated loss to the z-stop as a fraction of total gross notional."""
+    return abs(stop_level - z_entry) * std / (1.0 + beta)
+
+
 def simulate_pair(alt, btc, coin, snapshot, start, end):
     data = rolling_beta_and_z_inputs(alt, btc)
     n = min(len(alt), len(btc), data["n"])
@@ -163,7 +168,7 @@ def simulate_pair(alt, btc, coin, snapshot, start, end):
             continue
         stop_level = STOP_Z if side == -1 else -STOP_Z
         target_level = EXIT_Z if side == -1 else -EXIT_Z
-        risk_pct = abs(stop_level - z_entry) * std / (1.0 + beta)
+        risk_pct = estimated_stop_risk_pct(z_entry, stop_level, std, beta)
         if not math.isfinite(risk_pct) or risk_pct < MIN_RISK_PCT:
             skipped += 1
             i += 1
