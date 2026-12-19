@@ -208,7 +208,7 @@ async def run(snapshot_path, metrics_path):
     start_ms=min(int(rows[0]["t"]) for rows in all_candles.values())
     end_ms=max(int(rows[-1]["t"])+M15_MS for rows in all_candles.values())
     metrics_snapshot,manifest,rows_by_coin,events={},{},{},[]
-    semaphore=asyncio.Semaphore(8)
+    semaphore=asyncio.Semaphore(24)
     async with aiohttp.ClientSession(headers={"User-Agent":"derivatives-event-study/1.0"}) as session:
         fetched=await asyncio.gather(*(fetch_symbol_metrics(session,c,start_ms,end_ms,semaphore) for c in all_candles))
     for coin,(metrics,archive_info) in zip(all_candles,fetched):
