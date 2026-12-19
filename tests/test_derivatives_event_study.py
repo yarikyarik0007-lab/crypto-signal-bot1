@@ -14,7 +14,7 @@ class DerivativesEventStudyTests(unittest.TestCase):
         metrics=[{"t":M15+1,"oi":100,"oi_value":1000}]
         self.assertEqual(align_point_in_time(candles,metrics,[]),[])
     def test_stale_oi_is_dropped(self):
-        candles=[{"t":0,"o":10,"h":11,"l":9,"c":10,"v":1}]
+        candles=[{"t":2*M15,"o":10,"h":11,"l":9,"c":10,"v":1}]
         self.assertEqual(align_point_in_time(candles,[{"t":0,"oi":100,"oi_value":1000}],[]),[])
     def test_recent_oi_is_aligned_at_close(self):
         candles=[{"t":0,"o":10,"h":11,"l":9,"c":10,"v":1}]
