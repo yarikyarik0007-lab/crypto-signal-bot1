@@ -1,0 +1,30 @@
+import unittest
+from research_derivatives_event_study import align_point_in_time, bootstrap_mean_ci, build_events, parse_metrics_rows
+M15=900_000
+
+class DerivativesEventStudyTests(unittest.TestCase):
+    def test_metrics_parser_skips_header_and_bad_rows(self):
+        rows=[["create_time","symbol","sum_open_interest","sum_open_interest_value"],
+              ["1700000000000","BTCUSDT","100","5000000"],
+              ["bad","BTCUSDT","100","5000000"],["1700000300000","BTCUSDT","0","0"]]
+        parsed=parse_metrics_rows(rows,1_699_999_000_000,1_700_001_000_000)
+        self.assertEqual(len(parsed),1); self.assertEqual(parsed[0]["oi_value"],5_000_000)
+    def test_future_oi_is_never_used(self):
+        candles=[{"t":0,"o":10,"h":11,"l":9,"c":10,"v":1}]
+        metrics=[{"t":M15+1,"oi":100,"oi_value":1000}]
+        self.assertEqual(align_point_in_time(candles,metrics,[]),[])
+    def test_stale_oi_is_dropped(self):
+        candles=[{"t":0,"o":10,"h":11,"l":9,"c":10,"v":1}]
+        self.assertEqual(align_point_in_time(candles,[{"t":0,"oi":100,"oi_value":1000}],[]),[])
+    def test_recent_oi_is_aligned_at_close(self):
+        candles=[{"t":0,"o":10,"h":11,"l":9,"c":10,"v":1}]
+        aligned=align_point_in_time(candles,[{"t":600_000,"oi":100,"oi_value":1000}],[])
+        self.assertEqual(len(aligned),1); self.assertEqual(aligned[0]["oi_age_ms"],300_000)
+    def test_bootstrap_is_deterministic(self):
+        self.assertEqual(bootstrap_mean_ci([1.,2.,3.],100,7),bootstrap_mean_ci([1.,2.,3.],100,7))
+    def test_event_engine_needs_history(self):
+        rows=[{"t":i*M15,"o":100,"h":101,"l":99,"c":100,"v":100,"oi":1000,
+               "oi_value":1_000_000,"oi_age_ms":1000,"funding_rate":.0001,"funding_age_ms":0} for i in range(50)]
+        self.assertEqual(build_events(rows,"BTC"),[])
+
+if __name__=="__main__": unittest.main()
