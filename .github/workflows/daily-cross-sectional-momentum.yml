@@ -1,0 +1,43 @@
+name: Daily cross-sectional momentum portfolio research
+on:
+  push:
+    branches:
+      - research/daily-cross-sectional-momentum-v1
+  pull_request:
+    branches:
+      - research/live-m15-three-year-audit-v1
+concurrency:
+  group: daily-xsec-momentum-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  daily-xsec-momentum:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Unit tests
+        run: python -m unittest tests.test_daily_cross_sectional_momentum -v
+      - name: Download three-year Binance snapshot
+        run: python research_three_year_snapshot.py --days 1095 --snapshot binance-three-year-funding-snapshot.json.gz --manifest binance-three-year-manifest.json
+      - name: Run daily cross-sectional portfolio study
+        run: python research_daily_cross_sectional_momentum.py --snapshot binance-three-year-funding-snapshot.json.gz --output binance-daily-cross-sectional-momentum.json
+      - name: Upload immutable input and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-cross-sectional-momentum-${{ github.sha }}
+          path: |
+            binance-three-year-funding-snapshot.json.gz
+            binance-three-year-manifest.json
+            binance-daily-cross-sectional-momentum.json
+          if-no-files-found: error
+          retention-days: 30
