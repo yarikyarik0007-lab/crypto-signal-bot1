@@ -148,12 +148,22 @@ def percentile(values, q):
     s = sorted(values); pos = (len(s)-1)*q; lo = int(pos); hi = min(lo+1, len(s)-1)
     return s[lo] + (s[hi]-s[lo])*(pos-lo)
 
+def has_contiguous_context(rows, index, lookback=48, forward=48):
+    if index < lookback or index + forward >= len(rows):
+        return False
+    return (int(rows[index]["t"]) - int(rows[index-lookback]["t"]) == lookback*M15_MS
+            and int(rows[index+forward]["t"]) - int(rows[index]["t"]) == forward*M15_MS)
+
 def build_events(rows, coin):
     events = []
     closes, highs, lows = ([float(x[k]) for x in rows] for k in ("c", "h", "l"))
     volumes, oi = [float(x["v"]) for x in rows], [float(x["oi_value"]) for x in rows]
     funding = [x["funding_rate"] for x in rows]
     for i in range(48, len(rows)-max(HORIZONS.values())):
+        # Dropped stale OI rows create gaps; do not treat the next available
+        # row as the next 15-minute candle when computing features or returns.
+        if not has_contiguous_context(rows, i, 48, max(HORIZONS.values())):
+            continue
         if any(x is None for x in funding[i-24:i+1]):
             continue
         price_ret_4, oi_ret_4 = closes[i]/closes[i-4]-1, oi[i]/oi[i-4]-1
