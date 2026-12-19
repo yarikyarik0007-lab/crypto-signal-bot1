@@ -6,7 +6,7 @@ from research_h4_strategy_family import H4_MS, M15_MS, aggregate_h4, summarize, 
 def rows(count=16):
     out=[]
     for i in range(count):
-        t=1_700_000_000_000+i*M15_MS
+        t=(1_700_000_000_000//H4_MS)*H4_MS+i*M15_MS
         out.append({"t":t,"o":100+i*0.01,"h":101+i*0.01,"l":99+i*0.01,"c":100.5+i*0.01,"v":10})
     return out
 
