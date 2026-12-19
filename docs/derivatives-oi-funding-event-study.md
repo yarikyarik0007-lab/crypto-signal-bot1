@@ -1,0 +1,49 @@
+# Derivatives OI + funding event study (research only)
+
+This branch adds an isolated research pipeline inspired by public market-structure
+research patterns. It does **not** copy third-party source code and does not
+connect to production strategy, Telegram publishing, Render, exchange accounts,
+or order execution.
+
+## Data
+
+- Binance USD-M public archive: M15 klines and fundingRate via the existing
+  three-year snapshot builder.
+- Binance USD-M metrics archive: \`sum_open_interest\` and
+  \`sum_open_interest_value\`; monthly archive is preferred, daily archives are
+  used only when a monthly partition is missing.
+- OI is joined to each M15 bar only when its observation timestamp is at or
+  before that bar's close and its age is no more than 20 minutes. Missing or
+  stale OI rows are excluded.
+- Funding is only visible after its archive calculation/settlement timestamp.
+
+## Frozen event definitions
+
+1. **OI flush + reclaim (LONG event study):** 4-bar price return <= -1.2%,
+   4-bar OI-value change <= -1.5%, volume >= 1.5x prior-20 median, and close
+   above the prior candle high.
+2. **Crowded long unwind (SHORT event study):** positive funding at or above
+   the trailing 96-bar 75th percentile and >= 0.01%, with 4-bar price return
+   <= -1% and OI-value change <= -1%.
+3. **OI compression breakout:** prior-24-bar OI-value range <= 1.2% of its
+   median, 4-bar OI expansion >= 1%, volume >= 1.3x prior-20 median, and close
+   outside the prior-20 price range. Direction follows the breakout.
+
+Forward horizons are 1h, 4h and 12h. Net event returns subtract a fixed 0.12%
+round-trip cost. A deterministic bootstrap produces percentile confidence
+intervals for mean returns.
+
+## Decision gate
+
+All results remain \`research_only\`, \`production_eligible=false\`, and
+\`promotion_decision=hold\`. Positive event averages alone are not sufficient:
+events overlap, the sample is single-venue, and bootstrap intervals do not
+correct for serial dependence or multiple testing. A later strategy proposal
+must use a fresh untouched holdout, independent venue data, executable
+portfolio simulation and demo forward validation before any production change.
+
+## Important implementation note
+
+Binance archive partitions and CSV schema can change. The workflow fails rather
+than promoting a partial dataset. Inspect per-symbol coverage and archive
+fallback counts in the uploaded artifact before interpreting any result.
