@@ -186,7 +186,16 @@ def build_events(rows, coin):
             if direction:
                 events.append({"coin":coin,"index":i,"time":int(rows[i]["t"]),"event":"oi_compression_breakout","direction":direction,
                                "oi_change_1h":oi_expansion,"price_change_1h":price_ret_4,"volume_ratio":vol_ratio,"funding":funding_now})
-    return events
+    # Keep only the first event in each 12-hour window per coin and family.
+    # This reduces duplicated overlapping forward-return observations.
+    filtered, last_seen = [], {}
+    for event in sorted(events, key=lambda item: item["index"]):
+        key = event["event"]
+        if event["index"] - last_seen.get(key, -10_000) < max(HORIZONS.values()):
+            continue
+        filtered.append(event)
+        last_seen[key] = event["index"]
+    return filtered
 
 def bootstrap_mean_ci(values, reps=BOOTSTRAP_REPS, seed=SEED):
     if not values:
@@ -197,22 +206,52 @@ def bootstrap_mean_ci(values, reps=BOOTSTRAP_REPS, seed=SEED):
 
 def summarize(events, rows_by_coin):
     report = {}
+    split_bounds = {}
+    for coin, rows in rows_by_coin.items():
+        if len(rows) < 2:
+            continue
+        first, last = int(rows[0]["t"]), int(rows[-1]["t"])
+        span = last-first
+        split_bounds[coin] = (first + int(span*.60), first + int(span*.80), last)
+    def split_for(event):
+        a,b,last = split_bounds[event["coin"]]
+        stamp = int(event["time"])
+        return "train" if stamp < a else ("validation" if stamp < b else "holdout")
+    def returns_for(subset, bars):
+        values=[]
+        for event in subset:
+            rows=rows_by_coin[event["coin"]]
+            entry=float(rows[event["index"]]["c"])
+            exit_price=float(rows[event["index"]+bars]["c"])
+            values.append(event["direction"]*(exit_price/entry-1)-ROUND_TRIP_COST)
+        return values
     for name in ("oi_flush_reclaim","crowded_long_unwind","oi_compression_breakout"):
         subset = [e for e in events if e["event"] == name]
-        item = {"events":len(subset),"coins":len({e["coin"] for e in subset}),"horizons":{}}
+        item = {"events":len(subset),"coins":len({e["coin"] for e in subset}),"horizons":{},"chronological_splits":{}}
         for label,bars in HORIZONS.items():
-            returns=[]
-            for e in subset:
-                rows=rows_by_coin[e["coin"]]; entry=float(rows[e["index"]]["c"]); exit_price=float(rows[e["index"]+bars]["c"])
-                returns.append(e["direction"]*(exit_price/entry-1)-ROUND_TRIP_COST)
-            lo,hi=bootstrap_mean_ci(returns,seed=SEED+bars)
-            item["horizons"][label]={"n":len(returns),
-                "mean_net_return_pct":round(statistics.mean(returns)*100,4) if returns else None,
-                "median_net_return_pct":round(median(returns)*100,4) if returns else None,
-                "win_rate_pct":round(sum(x>0 for x in returns)/len(returns)*100,2) if returns else None,
+            values=returns_for(subset,bars)
+            lo,hi=bootstrap_mean_ci(values,seed=SEED+bars)
+            item["horizons"][label]={"n":len(values),
+                "mean_net_return_pct":round(statistics.mean(values)*100,4) if values else None,
+                "median_net_return_pct":round(median(values)*100,4) if values else None,
+                "win_rate_pct":round(sum(x>0 for x in values)/len(values)*100,2) if values else None,
                 "bootstrap_95pct_ci_mean_return_pct":[round(lo*100,4),round(hi*100,4)] if lo is not None else None,
                 "positive_ci_lower_bound":bool(lo is not None and lo>0)}
-        item["promotion_decision"]="hold"; report[name]=item
+        for split in ("train","validation","holdout"):
+            split_events=[e for e in subset if split_for(e)==split]
+            split_report={"events":len(split_events),"coins":len({e["coin"] for e in split_events}),"horizons":{}}
+            for label,bars in HORIZONS.items():
+                values=returns_for(split_events,bars)
+                lo,hi=bootstrap_mean_ci(values,seed=SEED+bars+{"train":1,"validation":2,"holdout":3}[split])
+                split_report["horizons"][label]={"n":len(values),
+                    "mean_net_return_pct":round(statistics.mean(values)*100,4) if values else None,
+                    "median_net_return_pct":round(median(values)*100,4) if values else None,
+                    "win_rate_pct":round(sum(x>0 for x in values)/len(values)*100,2) if values else None,
+                    "bootstrap_95pct_ci_mean_return_pct":[round(lo*100,4),round(hi*100,4)] if lo is not None else None,
+                    "positive_ci_lower_bound":bool(lo is not None and lo>0)}
+            item["chronological_splits"][split]=split_report
+        item["promotion_decision"]="hold"
+        report[name]=item
     return report
 
 async def run(snapshot_path, metrics_path):
