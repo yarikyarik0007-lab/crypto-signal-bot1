@@ -31,7 +31,7 @@ jobs:
       - name: Upload snapshot and report
         uses: actions/upload-artifact@v4
         with:
-          name: h4-volatility-squeeze-\${{ github.sha }}
+          name: h4-volatility-squeeze-${{ github.sha }}
           path: |
             binance-three-year-funding-snapshot.json.gz
             binance-three-year-manifest.json
