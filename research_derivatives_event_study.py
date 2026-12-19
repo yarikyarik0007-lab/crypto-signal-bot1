@@ -57,8 +57,13 @@ def parse_metrics_rows(rows, start_ms, end_ms):
             continue
         if stamp is None or stamp < start_ms or stamp > end_ms or not math.isfinite(oi) or not math.isfinite(oi_value) or oi <= 0 or oi_value <= 0:
             continue
-        out[stamp] = {"t": stamp, "oi": oi, "oi_value": oi_value}
-    return [out[t] for t in sorted(out)]
+        # Keep the latest observation per upcoming M15 close bucket.
+        # Binance metrics are 5-minute rows; this cuts memory while preserving
+        # the last point-in-time observation available to each M15 candle.
+        bucket = (stamp + M15_MS - 1) // M15_MS
+        if bucket not in out or stamp > out[bucket]["t"]:
+            out[bucket] = {"t": stamp, "oi": oi, "oi_value": oi_value}
+    return sorted(out.values(), key=lambda item: item["t"])
 
 async def download_zip(session, url, semaphore):
     async with semaphore:
@@ -82,29 +87,35 @@ async def download_zip(session, url, semaphore):
     return []
 
 async def fetch_symbol_metrics(session, coin, start_ms, end_ms, semaphore):
+    """Metrics are published as daily archives (unlike monthly klines/funding)."""
     symbol = coin + "USDT"
-    start = dt.datetime.fromtimestamp(start_ms / 1000, dt.timezone.utc)
-    end = dt.datetime.fromtimestamp(end_ms / 1000, dt.timezone.utc)
-    merged, monthly_found, daily_fallbacks = {}, 0, 0
-    for month in month_starts(start, end):
-        ym = month.strftime("%Y-%m")
-        rows = await download_zip(session, f"{BASE}/monthly/metrics/{symbol}/{symbol}-metrics-{ym}.zip", semaphore)
-        if rows is not None:
-            monthly_found += 1
-            for item in parse_metrics_rows(rows, start_ms, end_ms):
-                merged[item["t"]] = item
+    start_day = dt.datetime.fromtimestamp(start_ms / 1000, dt.timezone.utc).date()
+    end_day = dt.datetime.fromtimestamp(end_ms / 1000, dt.timezone.utc).date()
+    days = []
+    day = start_day
+    while day <= end_day:
+        days.append(day)
+        day += dt.timedelta(days=1)
+    urls = [
+        f"{BASE}/daily/metrics/{symbol}/{symbol}-metrics-{day:%Y-%m-%d}.zip"
+        for day in days
+    ]
+    # Fetch daily partitions concurrently; missing early-history partitions are
+    # expected for symbols listed later and are recorded as coverage gaps.
+    batches = await asyncio.gather(*(download_zip(session, url, semaphore) for url in urls))
+    merged = {}
+    found = 0
+    for rows in batches:
+        if not rows:
             continue
-        day = month.date()
-        next_month = dt.date(month.year + (month.month == 12), 1 if month.month == 12 else month.month + 1, 1)
-        while day < next_month and day <= end.date():
-            ds = day.strftime("%Y-%m-%d")
-            drows = await download_zip(session, f"{BASE}/daily/metrics/{symbol}/{symbol}-metrics-{ds}.zip", semaphore)
-            daily_fallbacks += 1
-            if drows:
-                for item in parse_metrics_rows(drows, start_ms, end_ms):
-                    merged[item["t"]] = item
-            day += dt.timedelta(days=1)
-    return [merged[t] for t in sorted(merged)], {"monthly_archives": monthly_found, "daily_fallback_archives": daily_fallbacks}
+        found += 1
+        for item in parse_metrics_rows(rows, start_ms, end_ms):
+            # Merge by timestamp because daily files can occasionally overlap.
+            merged[item["t"]] = item
+    return [merged[t] for t in sorted(merged)], {
+        "daily_archives_found": found,
+        "daily_archives_requested": len(urls),
+    }
 
 def align_point_in_time(candles, metrics, funding):
     result, mi, fi = [], -1, -1
