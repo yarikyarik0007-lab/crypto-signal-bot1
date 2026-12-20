@@ -2617,8 +2617,14 @@ async def cb_signal_size(callback: CallbackQuery):
                 FROM signals WHERE id = $1 AND source = 'live'
             """, signal_id)
             settings = await conn.fetchrow("""
-                SELECT capital, risk_pct, market, leverage
+                SELECT capital, risk_pct, max_daily_loss_pct, market, leverage
                 FROM user_risk_settings WHERE user_id = $1
+            """, int(callback.from_user.id))
+            today_pnl = await conn.fetchval("""
+                SELECT COALESCE(SUM(realized_pnl_usd), 0)
+                FROM signal_user_actions
+                WHERE user_id = $1
+                  AND closed_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
             """, int(callback.from_user.id))
         if not signal:
             await callback.answer("Сигнал не найден.", show_alert=True)
@@ -2628,6 +2634,17 @@ async def cb_signal_size(callback: CallbackQuery):
             return
         if signal["entry_price"] is None or signal["stop_loss"] is None:
             await callback.answer("У сигнала нет корректных цены входа или стопа.", show_alert=True)
+            return
+        daily_limit_amount = (
+            float(settings["capital"]) * float(settings["max_daily_loss_pct"]) / 100
+            if settings["max_daily_loss_pct"] is not None else None
+        )
+        daily_pnl = float(today_pnl or 0)
+        if daily_limit_amount is not None and daily_pnl <= -daily_limit_amount:
+            await callback.answer(
+                "По закрытым сделкам из журнала дневной лимит убытка уже достигнут. Новый расчёт позиции остановлен.",
+                show_alert=True,
+            )
             return
         plan = calculate_position_plan(
             direction=str(signal["direction"]),
@@ -2649,7 +2666,10 @@ async def cb_signal_size(callback: CallbackQuery):
             f"Количество: <b>{plan.quantity:,.8g} {html.escape(str(signal['coin']))}</b>",
             f"Номинал позиции: <b>{plan.notional:,.2f} USDT</b>",
             f"Плечо: <b>{plan.leverage:g}x</b> · ориентир маржи: <b>{plan.estimated_margin:,.2f} USDT</b>",
+            f"Результат закрытых сделок сегодня (UTC): <b>{daily_pnl:+.2f} USDT</b>",
+            f"Дневной лимит: <b>{daily_limit_amount:,.2f} USDT</b>" if daily_limit_amount is not None else "Дневной лимит не задан",
             "",
+            "Дневной контроль учитывает только сделки, которые ты полностью записал в журнал. Это не блокировка на бирже.",
             "Оценка до комиссий, funding, проскальзывания, контрактных множителей и округления по правилам биржи. Проверь доступную маржу и ликвидационный риск отдельно.",
         ])
         await callback.message.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -3001,6 +3021,12 @@ async def _render_user_risk(user_id: int) -> str:
             "SELECT capital, risk_pct, max_daily_loss_pct, market, leverage FROM user_risk_settings WHERE user_id = $1",
             user_id,
         )
+        today_pnl = await conn.fetchval("""
+            SELECT COALESCE(SUM(realized_pnl_usd), 0)
+            FROM signal_user_actions
+            WHERE user_id = $1
+              AND closed_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+        """, user_id)
     if not row:
         row = {"capital": None, "risk_pct": None, "max_daily_loss_pct": None, "market": None, "leverage": 1}
     fmt = lambda value, suffix="": (f"{float(value):,.4g}{suffix}" if value is not None else "не задано")
@@ -3009,6 +3035,8 @@ async def _render_user_risk(user_id: int) -> str:
         float(row["capital"]) * float(row["max_daily_loss_pct"]) / 100
         if row["capital"] is not None and row["max_daily_loss_pct"] is not None else None
     )
+    daily_pnl = float(today_pnl or 0)
+    remaining_loss_budget = max(0.0, daily_amount - max(0.0, -daily_pnl)) if daily_amount is not None else None
     return "\n".join([
         "🛡 <b>МОЙ РИСК</b>",
         "<i>Персональные настройки хранятся отдельно для твоего Telegram ID</i>",
@@ -3017,6 +3045,8 @@ async def _render_user_risk(user_id: int) -> str:
         f"Риск на сделку: <b>{fmt(row['risk_pct'], '%')}</b>",
         f"Дневной лимит убытка: <b>{fmt(row['max_daily_loss_pct'], '%')}</b>" +
         (f" · {daily_amount:,.2f} USDT" if daily_amount is not None else ""),
+        f"Результат закрытых сделок сегодня (UTC): <b>{daily_pnl:+.2f} USDT</b>",
+        f"Остаток дневного лимита: <b>{remaining_loss_budget:,.2f} USDT</b>" if remaining_loss_budget is not None else "Остаток дневного лимита: не задан",
         f"Рынок: <b>{market_label}</b>",
         f"Плечо для расчёта: <b>{fmt(row['leverage'], 'x')}</b>",
         "",
