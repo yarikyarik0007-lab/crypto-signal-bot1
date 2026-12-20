@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import uuid
+from unittest.mock import AsyncMock, patch
 
 import asyncpg
 import pytest
@@ -329,3 +330,51 @@ async def test_personal_analytics_is_user_scoped_and_calculates_metrics(pg_env):
     assert "Чистый PnL: <b>+14.48 USDT</b>" in report
     assert "Profit Factor: <b>3.90</b>" in report
     assert "+100.00 USDT" not in report
+
+
+
+@pytest.mark.asyncio
+async def test_personal_trade_monitor_notifies_once_per_state_and_tracks_stop(pg_env):
+    pool, _ = pg_env
+    async with pool.acquire() as conn:
+        await bot.ensure_personal_tables(conn)
+        signal_id = await conn.fetchval(
+            "INSERT INTO signals (coin, direction, entry_price, stop_loss, take_profit) "
+            "VALUES ('BTC', 'LONG', 100, 95, 110) RETURNING id"
+        )
+        await conn.execute(
+            "INSERT INTO user_risk_settings (user_id, capital, risk_pct, market) "
+            "VALUES (101, 1000, 1, 'spot')"
+        )
+        await conn.execute("""
+            INSERT INTO signal_user_actions
+                (signal_id, user_id, decision, actual_entry_price)
+            VALUES ($1, 101, 'ENTERED', 100)
+        """, signal_id)
+
+    previous_pool, previous_bot = bot._DB_POOL, bot._BOT
+    bot._DB_POOL = pool
+    bot._BOT = AsyncMock()
+    try:
+        with patch.object(bot, "fetch_current_market_price", new=AsyncMock(return_value=96)):
+            await bot.monitor_user_trades()
+            await bot.monitor_user_trades()
+        assert bot._BOT.send_message.await_count == 1
+        async with pool.acquire() as conn:
+            state = await conn.fetchval(
+                "SELECT last_monitor_alert FROM signal_user_actions WHERE signal_id = $1 AND user_id = 101",
+                signal_id,
+            )
+        assert state == "NEAR_STOP"
+
+        with patch.object(bot, "fetch_current_market_price", new=AsyncMock(return_value=94)):
+            await bot.monitor_user_trades()
+        assert bot._BOT.send_message.await_count == 2
+        async with pool.acquire() as conn:
+            state = await conn.fetchval(
+                "SELECT last_monitor_alert FROM signal_user_actions WHERE signal_id = $1 AND user_id = 101",
+                signal_id,
+            )
+        assert state == "STOP_HIT"
+    finally:
+        bot._DB_POOL, bot._BOT = previous_pool, previous_bot
