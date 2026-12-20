@@ -2581,7 +2581,7 @@ async def cb_signal_decision(callback: CallbackQuery):
                 await conn.execute("""
                     INSERT INTO signal_user_prompts (prompt_message_id, user_id, signal_id, kind)
                     VALUES ($1, $2, $3, 'ENTRY')
-                    ON CONFLICT (prompt_message_id) DO NOTHING
+                    ON CONFLICT (prompt_message_id, user_id) DO NOTHING
                 """, prompt.message_id, int(callback.from_user.id), signal_id)
         await callback.answer("Сигнал пропущен." if decision == "SKIPPED" else "Жду фактическую цену входа.", show_alert=decision == "SKIPPED")
     except (ValueError, TypeError):
@@ -3093,11 +3093,12 @@ async def init_database() -> None:
             """)
             await conn.execute("""
                 CREATE TABLE IF NOT EXISTS signal_user_prompts (
-                    prompt_message_id BIGINT PRIMARY KEY,
+                    prompt_message_id BIGINT NOT NULL,
                     user_id BIGINT NOT NULL,
                     signal_id BIGINT NOT NULL REFERENCES signals(id) ON DELETE CASCADE,
                     kind TEXT NOT NULL CHECK (kind IN ('ENTRY', 'NOTE', 'EXIT')),
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (prompt_message_id, user_id)
                 )
             """)
             await conn.execute("""
