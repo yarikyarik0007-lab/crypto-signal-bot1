@@ -65,7 +65,8 @@ def render_terminal_home(states: dict) -> str:
             lines.append(
                 f"{STATUS.get(status, '⚪')} <b>{coin}</b>  "
                 f"<code>{_price(state.get('price'))}</code>  "
-                f"<i>{_change(state.get('change_24h'))}</i>"
+                f"<i>{_change(state.get('change_24h'))}</i>  "
+                f"· {STATUS_LABEL.get(status, 'Статус неизвестен')}"
             )
             if state.get("score") is not None:
                 lines[-1] += f"  ·  {int(state['score'])}/100"
