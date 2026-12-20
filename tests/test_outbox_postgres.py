@@ -258,6 +258,19 @@ async def test_personal_risk_and_journal_schema_is_idempotent_and_user_scoped(pg
             "INSERT INTO user_risk_settings (user_id, capital, risk_pct, market) "
             "VALUES (101, 2500, 0.5, 'perpetual'), (202, 800, 1, 'spot')"
         )
+        await conn.execute("""
+            UPDATE signal_user_actions
+            SET actual_entry_price = 100, exit_price = 110,
+                actual_quantity = 2, capital_at_entry = 1000,
+                entry_fee_usd = 0.2, exit_fee_usd = 0.22,
+                funding_fee_usd = 0.1, closed_at = NOW()
+            WHERE signal_id = $1 AND user_id = 101
+        """, signal_id)
+        pnl = await bot._recalculate_user_realized_pnl(conn, signal_id, 101)
+        stored_pnl = await conn.fetchval(
+            "SELECT realized_pnl_usd FROM signal_user_actions WHERE signal_id = $1 AND user_id = 101",
+            signal_id,
+        )
         action_count = await conn.fetchval(
             "SELECT COUNT(*) FROM signal_user_actions WHERE signal_id = $1",
             signal_id,
@@ -275,3 +288,5 @@ async def test_personal_risk_and_journal_schema_is_idempotent_and_user_scoped(pg
     assert prompt_count == 2
     assert tuple(user_101) == (2500, 0.5, "perpetual")
     assert tuple(user_202) == (800, 1, "spot")
+    assert pnl.net_pnl_usd == pytest.approx(19.48)
+    assert stored_pnl == pytest.approx(19.48)
