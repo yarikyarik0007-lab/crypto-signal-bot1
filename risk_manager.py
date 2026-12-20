@@ -77,6 +77,8 @@ def calculate_position_plan(
     quantity = risk_amount / distance
     notional = quantity * entry
     margin = notional / leverage
+    if not all(isfinite(value) for value in (risk_amount, distance, quantity, notional, margin)):
+        raise ValueError("Calculated position values exceed the supported numeric range")
     return PositionPlan(
         direction=direction,
         market=market,
