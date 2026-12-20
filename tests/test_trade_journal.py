@@ -83,7 +83,7 @@ def test_journal_outcome_separates_strategy_from_personal_trade():
     from trade_journal import format_journal_outcome
 
     rendered = format_journal_outcome(1.5, -0.5, -12.25, -1.2)
-    assert "стратегия +1.50R" in rendered
+    assert "стратегия: +1.50R" in rendered
     assert "твой результат: -0.50R" in rendered
     assert "PnL -12.25 USDT (-1.20%)" in rendered
 
