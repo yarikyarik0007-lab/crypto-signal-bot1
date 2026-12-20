@@ -3225,7 +3225,7 @@ def _format_price(value):
 async def render_personal_analytics(user_id: int, days: int | None = 30) -> str:
     """Summarise only the calling user's manually recorded live trades."""
     if _DB_POOL is None:
-        return "📊 <b>Моя аналитика</b>\\n\\n❌ PostgreSQL не подключён."
+        return "📊 <b>Моя аналитика</b>\n\n❌ PostgreSQL не подключён."
     period = "За всё время" if days is None else f"За последние {days} дней"
     try:
         async with _DB_POOL.acquire() as conn:
@@ -3316,10 +3316,10 @@ async def render_personal_analytics(user_id: int, days: int | None = 30) -> str:
         if closed > measured:
             lines.extend(["", f"⚠️ {closed - measured} закрытых сделок без полного PnL не входят в Win rate и Profit Factor."])
         lines.extend(["", "Статистика основана на данных, которые ты сам внёс в журнал; пропущенные комиссии и незаполненные сделки искажают результат."])
-        return "\\n".join(lines)[:3900]
+        return "\n".join(lines)[:3900]
     except Exception:
         logging.exception("render_personal_analytics failed")
-        return "📊 <b>Моя аналитика</b>\\n\\n❌ Не удалось прочитать личную статистику."
+        return "📊 <b>Моя аналитика</b>\n\n❌ Не удалось прочитать личную статистику."
 
 
 @router.callback_query(F.data.startswith("analytics"))
