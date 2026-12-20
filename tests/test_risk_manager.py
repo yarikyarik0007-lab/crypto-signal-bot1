@@ -1,6 +1,6 @@
 import pytest
 
-from risk_manager import calculate_position_plan
+from risk_manager import calculate_position_plan, calculate_reward_targets
 
 
 def test_long_spot_position_size_uses_account_risk_not_leverage():
@@ -80,3 +80,26 @@ def test_overflowing_position_plan_is_rejected():
             direction="LONG", market="spot", capital=1e308,
             risk_pct=100, entry=1e308, stop=1,
         )
+
+
+
+def test_reward_targets_long_are_calculated_from_original_stop_distance():
+    assert calculate_reward_targets("LONG", 100, 95) == (105, 110, 115)
+
+
+def test_reward_targets_short_are_calculated_from_original_stop_distance():
+    assert calculate_reward_targets("SHORT", 100, 105) == (95, 90, 85)
+
+
+@pytest.mark.parametrize(
+    "direction,entry,stop",
+    [("LONG", 100, 101), ("SHORT", 100, 99), ("SIDEWAYS", 100, 95), ("LONG", 0, 1)],
+)
+def test_reward_targets_reject_invalid_trade_geometry(direction, entry, stop):
+    with pytest.raises(ValueError):
+        calculate_reward_targets(direction, entry, stop)
+
+
+def test_reward_targets_reject_invalid_multiples():
+    with pytest.raises(ValueError):
+        calculate_reward_targets("LONG", 100, 95, (1, 0, 3))
