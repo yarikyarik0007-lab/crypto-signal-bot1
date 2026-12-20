@@ -118,7 +118,7 @@ def match_coin_news(articles: list[dict], coin: str, now: datetime | None = None
             for name in names
         )
         # Tickers use case-sensitive uppercase matching to avoid common-word collisions (e.g. LINK).
-        ticker_match = bool(re.search(r"(?<![A-Z0-9])\$?" + re.escape(ticker) + r"(?![A-Z0-9])", raw_text))
+        ticker_match = bool(re.search(r"(?<![A-Z0-9])" + re.escape(ticker) + r"(?![A-Z0-9])", raw_text))
         if not (name_match or ticker_match):
             continue
         published = _parse_date(article.get("published_at"))
