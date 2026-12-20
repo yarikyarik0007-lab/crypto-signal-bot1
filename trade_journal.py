@@ -97,3 +97,51 @@ def calculate_realized_pnl(
         net_pnl_usd=net,
         pnl_pct_of_capital=pnl_pct,
     )
+
+
+
+def classify_trade_price_state(
+    direction: str,
+    entry: float,
+    stop: float,
+    take_profit: float,
+    current_price: float,
+    proximity_r: float = 0.25,
+) -> str:
+    """Classify a manual position's live price relative to stop/target; never closes it."""
+    direction = str(direction).upper()
+    try:
+        entry, stop, take_profit, current_price, proximity_r = (
+            float(value) for value in (entry, stop, take_profit, current_price, proximity_r)
+        )
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Trade monitoring values must be numeric") from exc
+    values = (entry, stop, take_profit, current_price, proximity_r)
+    if not all(math.isfinite(value) for value in values):
+        raise ValueError("Trade monitoring values must be finite")
+    if min(entry, stop, take_profit, current_price) <= 0 or proximity_r <= 0:
+        raise ValueError("Prices and proximity threshold must be positive")
+    if direction == "LONG":
+        if not stop < entry < take_profit:
+            raise ValueError("LONG requires stop < entry < take profit")
+        if current_price <= stop:
+            return "STOP_HIT"
+        if current_price >= take_profit:
+            return "TARGET_HIT"
+    elif direction == "SHORT":
+        if not stop > entry > take_profit:
+            raise ValueError("SHORT requires stop > entry > take profit")
+        if current_price >= stop:
+            return "STOP_HIT"
+        if current_price <= take_profit:
+            return "TARGET_HIT"
+    else:
+        raise ValueError("Direction must be LONG or SHORT")
+
+    risk = abs(entry - stop)
+    reward = abs(take_profit - entry)
+    if abs(current_price - stop) <= risk * proximity_r:
+        return "NEAR_STOP"
+    if abs(current_price - take_profit) <= reward * proximity_r:
+        return "NEAR_TARGET"
+    return "CLEAR"
