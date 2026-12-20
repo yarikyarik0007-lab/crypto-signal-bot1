@@ -1,0 +1,53 @@
+from trade_journal import calculate_realized_r, parse_positive_price, calculate_realized_pnl
+
+
+def test_parse_positive_price_accepts_decimal_comma():
+    assert parse_positive_price("67 250,5") == 67250.5
+
+
+def test_parse_positive_price_rejects_invalid_values():
+    assert parse_positive_price("abc") is None
+    assert parse_positive_price("-1") is None
+    assert parse_positive_price("nan") is None
+
+
+def test_long_realized_r_uses_original_stop_distance():
+    assert calculate_realized_r("LONG", 100, 106, 98) == 3.0
+
+
+def test_short_realized_r_uses_original_stop_distance():
+    assert calculate_realized_r("SHORT", 100, 94, 102) == 3.0
+
+
+def test_realized_r_returns_none_for_invalid_risk():
+    assert calculate_realized_r("LONG", 100, 106, 100) is None
+    assert calculate_realized_r("UNKNOWN", 100, 106, 98) is None
+
+
+
+def test_long_realized_pnl_after_fees_and_funding():
+    result = calculate_realized_pnl(
+        "LONG", entry=100, exit_price=110, quantity=2, capital=1000,
+        entry_fee_usd=0.2, exit_fee_usd=0.22, funding_fee_usd=0.1,
+    )
+    assert result.gross_pnl_usd == pytest.approx(20)
+    assert result.net_pnl_usd == pytest.approx(19.48)
+    assert result.pnl_pct_of_capital == pytest.approx(1.948)
+
+
+def test_short_realized_pnl_and_funding_rebate():
+    result = calculate_realized_pnl(
+        "SHORT", entry=100, exit_price=95, quantity=3, capital=500,
+        entry_fee_usd=0.1, exit_fee_usd=0.1, funding_fee_usd=-0.05,
+    )
+    assert result.gross_pnl_usd == pytest.approx(15)
+    assert result.net_pnl_usd == pytest.approx(14.85)
+    assert result.pnl_pct_of_capital == pytest.approx(2.97)
+
+
+def test_realized_pnl_rejects_negative_trading_fee():
+    with pytest.raises(ValueError):
+        calculate_realized_pnl(
+            "LONG", entry=100, exit_price=101, quantity=1, capital=1000,
+            entry_fee_usd=-0.1,
+        )
