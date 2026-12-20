@@ -65,3 +65,30 @@ def test_section_keyboard_keeps_navigation_available():
 def test_risk_and_settings_pages_are_transparent_about_configuration():
     assert "не будет придумывать размер позиции" in render_risk_page()
     assert "без автоторговли" in render_settings_page()
+
+
+
+def test_coin_overview_shows_status_price_and_signal_disclaimer():
+    text = render_coin_overview(sample_states()["BTC"])
+    assert "BTC" in text
+    assert "LONG" in text
+    assert "$65,000.00" in text
+    assert "не команду на вход" in text
+
+
+def test_technical_details_explain_indicators_without_forcing_an_entry():
+    state = {
+        "coin": "ETH", "ok": True, "rsi": 72.1, "macd_desc": "Бычье пересечение",
+        "ema_desc": "Цена выше EMA20 и EMA50", "volume_desc": "Объём выше среднего",
+        "atr": 125.0, "atr_pct": 1.8,
+    }
+    text = render_technical_details(state)
+    assert "RSI (14)" in text and "перегрет" in text
+    assert "MACD" in text and "EMA" in text and "ATR (14)" in text
+    assert "не самостоятельный сигнал" in text
+
+
+def test_coin_pages_handle_missing_market_data():
+    state = {"coin": "SOL", "status": "NONE", "ok": False}
+    assert "недоступны" in render_coin_overview(state)
+    assert "недоступны" in render_technical_details(state)
