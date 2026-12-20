@@ -145,3 +145,31 @@ def classify_trade_price_state(
     if abs(current_price - take_profit) <= reward * proximity_r:
         return "NEAR_TARGET"
     return "CLEAR"
+
+
+
+def format_journal_outcome(
+    strategy_r: float | None,
+    realized_r: float | None,
+    pnl_usd: float | None,
+    pnl_pct: float | None,
+) -> str:
+    """Label strategy outcome separately from the user's manually recorded trade."""
+    parts = []
+    for value, label in ((strategy_r, "стратегия"), (realized_r, "твой результат")):
+        if value is None:
+            continue
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(number):
+            parts.append(f" · {label} {number:+.2f}R")
+    if pnl_usd is not None and pnl_pct is not None:
+        try:
+            usd, pct = float(pnl_usd), float(pnl_pct)
+        except (TypeError, ValueError, OverflowError):
+            usd = pct = math.nan
+        if math.isfinite(usd) and math.isfinite(pct):
+            parts.append(f" · PnL {usd:+.2f} USDT ({pct:+.2f}%)")
+    return "".join(parts)
