@@ -42,7 +42,7 @@ _feed_lock = asyncio.Lock()
 
 def _clean(value: str) -> str:
     value = re.sub(r"<[^>]*>", " ", value or "")
-    return re.sub(r"\\s+", " ", html.unescape(value)).strip()
+    return re.sub(r"\s+", " ", html.unescape(value)).strip()
 
 
 def _parse_date(value: str | None) -> datetime | None:
