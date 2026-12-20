@@ -9,6 +9,17 @@ DAY_STOP_R = -3.0
 COOLDOWN = 16        # свечей после закрытия (4 часа, как в базе)
 
 
+def resolve_first_entry_candle(outcome_fn, direction, entry, stop, take, candles):
+    """Resolve a 15m setup only against its first complete candle.
+
+    Live signals expire after this entry window. Later candles must never
+    rescue a missed setup in historical tests.
+    """
+    if not candles:
+        return None
+    return outcome_fn(direction, entry, stop, take, candles[0])
+
+
 def apply(g):
     ema, rsi_, macd_, atr_ = g["_ema_last"], g["compute_rsi"], g["compute_macd"], g["compute_atr"]
     fetch_orig = g["fetch_historical_klines"]
@@ -140,12 +151,16 @@ def apply(g):
             if not sig:
                 i += 1
                 continue
-            for j in range(i + 1, len(k)):
-                res = outcome(sig["direction"], sig["entry_price"], sig["sl_price"], sig["tp_price"], k[j])
-                if res:
-                    break
-            else:
-                break                              # незакрытую сделку не считаем
+            j = i + 1
+            res = resolve_first_entry_candle(
+                outcome, sig["direction"], sig["entry_price"],
+                sig["sl_price"], sig["tp_price"], k[j:j + 1]
+            )
+            if res is None:
+                # Match live behaviour: the setup expires after its first
+                # complete 15m entry candle if neither SL nor TP was hit.
+                i += 1
+                continue
             score_value = g["score_at_index"](k, i)["score"]
             trades.append({
                 "dir": sig["direction"],
