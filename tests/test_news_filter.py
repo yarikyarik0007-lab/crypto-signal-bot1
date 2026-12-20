@@ -60,3 +60,16 @@ def test_coin_news_reports_neutral_match_without_blocking():
     }], "SOL", now)
     assert result["block_signal"] is False
     assert result["headlines"][0]["severity"] == "INFO"
+
+
+
+def test_severe_keyword_does_not_match_hackathon_substring():
+    now = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
+    result = match_coin_news([{
+        "source": "TestSource",
+        "title": "Bitcoin hackathon announces new developer grants",
+        "description": "",
+        "published_at": (now - timedelta(minutes=5)).isoformat(),
+    }], "BTC", now)
+    assert result["block_signal"] is False
+    assert result["headlines"][0]["severity"] == "INFO"
