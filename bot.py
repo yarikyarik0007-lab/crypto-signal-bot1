@@ -2520,11 +2520,19 @@ async def cb_signals(callback: CallbackQuery):
         try:
             async with _DB_POOL.acquire() as conn:
                 rows = await conn.fetch("""
-                    SELECT id, coin, direction, entry_price, stop_loss, take_profit,
-                           score, regime, entry_reason, created_at
-                    FROM signals
-                    WHERE source = 'live' AND status = 'ACTIVE'
-                    ORDER BY created_at DESC LIMIT 3
+                    SELECT s.id, s.coin, s.direction, s.entry_price, s.stop_loss, s.take_profit,
+                           s.score, s.regime, s.entry_reason, s.created_at,
+                           signal_payload.payload AS analysis_payload
+                    FROM signals s
+                    LEFT JOIN LATERAL (
+                        SELECT payload
+                        FROM outbox
+                        WHERE signal_id = s.id AND kind = 'telegram_channel'
+                        ORDER BY id DESC
+                        LIMIT 1
+                    ) AS signal_payload ON TRUE
+                    WHERE s.source = 'live' AND s.status = 'ACTIVE'
+                    ORDER BY s.created_at DESC LIMIT 3
                 """)
             if not rows:
                 lines.append("Сейчас активных сетапов нет.")
@@ -2542,6 +2550,14 @@ async def cb_signals(callback: CallbackQuery):
                         target_text = f"Ориентиры 1R/2R/3R: <code>{t1:,.6g}</code> · <code>{t2:,.6g}</code> · <code>{t3:,.6g}</code>"
                     except ValueError:
                         pass
+                analysis = row["analysis_payload"] or {}
+                if isinstance(analysis, str):
+                    try:
+                        analysis = json.loads(analysis)
+                    except (TypeError, ValueError):
+                        analysis = {}
+                if not isinstance(analysis, dict):
+                    analysis = {}
                 signal_text = format_signal_message({
                     "coin": coin,
                     "direction": direction,
@@ -2550,10 +2566,13 @@ async def cb_signals(callback: CallbackQuery):
                     "tp_price": float(row["take_profit"]),
                     "score": row["score"],
                     "regime": row["regime"] or "UNKNOWN",
-                    "reason": row["entry_reason"] or "Причина сетапа не сохранена в записи.",
+                    "reason": row["entry_reason"] or analysis.get("reason") or "Причина сетапа не сохранена в записи.",
                     "timeframe": "15м · тренд 1ч",
                     "market_label": "BingX Perpetual",
                     "entry_status": "Окно входа — первая полная свеча 15м. Если цена ушла от уровня, пропусти сигнал.",
+                    "score_items": analysis.get("score_items", []),
+                    "indicators": analysis.get("indicators", {}),
+                    "news_context": analysis.get("news_context", {}),
                 })
                 lines += [
                     signal_text,
