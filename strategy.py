@@ -319,6 +319,8 @@ def apply(g):
             for c in candles:
                 if c["t"] < first:
                     continue
+                if c["t"] >= first + M15:
+                    break  # only the first full 15m candle belongs to this entry window
                 res = outcome(row["direction"], row["entry_price"], row["stop_loss"], row["take_profit"], c)
                 if not res:
                     continue
