@@ -77,7 +77,7 @@ def render_terminal_home(states: dict) -> str:
         "<i>Выбери раздел ниже. Сигналы — только после фильтров; "
         "решение о сделке всегда остаётся за тобой.</i>",
     ]
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def terminal_home_keyboard(states: dict) -> InlineKeyboardMarkup:
@@ -131,7 +131,7 @@ def render_market(states: dict) -> str:
                     f"<i>{_change(state.get('change_24h'))}</i>"
                 )
             lines.append("")
-    return "\\n".join(lines).strip()
+    return "\n".join(lines).strip()
 
 
 def market_keyboard(states: dict) -> InlineKeyboardMarkup:
@@ -169,7 +169,7 @@ def section_keyboard(back="back") -> InlineKeyboardMarkup:
 
 
 def render_risk_page() -> str:
-    return "\\n".join([
+    return "\n".join([
         "╭━━━━━━━━━━━━━━━━━━━━╮",
         "        🛡 <b>МОЙ РИСК</b>",
         "╰━━━━━━━━━━━━━━━━━━━━╯",
@@ -186,7 +186,7 @@ def render_risk_page() -> str:
 
 
 def render_settings_page() -> str:
-    return "\\n".join([
+    return "\n".join([
         "╭━━━━━━━━━━━━━━━━━━━━╮",
         "      ⚙️ <b>НАСТРОЙКИ</b>",
         "╰━━━━━━━━━━━━━━━━━━━━╯",
