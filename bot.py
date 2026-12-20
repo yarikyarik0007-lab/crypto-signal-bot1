@@ -19,6 +19,7 @@ from aiohttp import web
 from signal_format import format_signal_message
 from tradingview import tradingview_chart_url
 from trade_journal import calculate_realized_r, parse_positive_price
+from risk_manager import calculate_position_plan
 from terminal_ui import (render_terminal_home, terminal_home_keyboard, render_market,
                           market_keyboard, section_keyboard, render_risk_page, render_settings_page)
 
@@ -2543,6 +2544,10 @@ async def cb_signals(callback: CallbackQuery):
                     text=f"📈 {coin} · TradingView",
                     url=tradingview_chart_url(coin),
                 ))
+                builder.row(InlineKeyboardButton(
+                    text="🧮 Рассчитать позицию",
+                    callback_data=f"signal_size:{signal_id}",
+                ))
         except Exception:
             logging.exception("Could not render active signals")
             lines.append("❌ Не удалось загрузить сигналы из PostgreSQL.")
@@ -2591,6 +2596,62 @@ async def cb_signal_decision(callback: CallbackQuery):
         await callback.answer("Не удалось сохранить решение.", show_alert=True)
 
 
+@router.callback_query(F.data.startswith("signal_size:"))
+async def cb_signal_size(callback: CallbackQuery):
+    if _DB_POOL is None or callback.from_user is None:
+        await callback.answer("Журнал недоступен.", show_alert=True)
+        return
+    try:
+        signal_id = int(callback.data.split(":", 1)[1])
+        async with _DB_POOL.acquire() as conn:
+            signal = await conn.fetchrow("""
+                SELECT coin, direction, entry_price, stop_loss
+                FROM signals WHERE id = $1 AND source = 'live'
+            """, signal_id)
+            settings = await conn.fetchrow("""
+                SELECT capital, risk_pct, market, leverage
+                FROM user_risk_settings WHERE user_id = $1
+            """, int(callback.from_user.id))
+        if not signal:
+            await callback.answer("Сигнал не найден.", show_alert=True)
+            return
+        if not settings or any(settings[k] is None for k in ("capital", "risk_pct", "market")):
+            await callback.answer("Сначала заполни капитал, риск и рынок в разделе «Мой риск».", show_alert=True)
+            return
+        plan = calculate_position_plan(
+            direction=str(signal["direction"]),
+            market=str(settings["market"]),
+            capital=float(settings["capital"]),
+            risk_pct=float(settings["risk_pct"]),
+            entry=float(signal["entry_price"]),
+            stop=float(signal["stop_loss"]),
+            leverage=float(settings["leverage"] or 1),
+        )
+        text = "\\n".join([
+            f"🧮 <b>РАСЧЁТ ПОЗИЦИИ · {html.escape(str(signal['coin']))}</b>",
+            f"Направление: <b>{plan.direction}</b> · рынок: <b>{plan.market.upper()}</b>",
+            f"Вход: <code>{plan.entry:,.8g}</code>",
+            f"Стоп: <code>{plan.stop:,.8g}</code> · дистанция: <b>{plan.stop_distance_pct:.2f}%</b>",
+            "",
+            f"Капитал: <b>{plan.capital:,.2f} USDT</b>",
+            f"Риск: <b>{plan.risk_pct:g}% = {plan.risk_amount:,.2f} USDT</b>",
+            f"Количество: <b>{plan.quantity:,.8g} {html.escape(str(signal['coin']))}</b>",
+            f"Номинал позиции: <b>{plan.notional:,.2f} USDT</b>",
+            f"Плечо: <b>{plan.leverage:g}x</b> · ориентир маржи: <b>{plan.estimated_margin:,.2f} USDT</b>",
+            "",
+            "Оценка до комиссий, funding, проскальзывания, контрактных множителей и округления по правилам биржи. Проверь доступную маржу и ликвидационный риск отдельно.",
+        ])
+        await callback.message.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="📈 Открыть в TradingView", url=tradingview_chart_url(str(signal["coin"])))
+        ]]))
+        await callback.answer("Расчёт готов.")
+    except ValueError as exc:
+        await callback.answer(str(exc), show_alert=True)
+    except Exception:
+        logging.exception("Could not calculate signal position size")
+        await callback.answer("Не удалось рассчитать размер позиции.", show_alert=True)
+
+
 @router.callback_query(F.data.startswith("signal_note:"))
 async def cb_signal_note(callback: CallbackQuery):
     if _DB_POOL is None or callback.from_user is None:
@@ -2610,7 +2671,7 @@ async def cb_signal_note(callback: CallbackQuery):
             await conn.execute("""
                 INSERT INTO signal_user_prompts (prompt_message_id, user_id, signal_id, kind)
                 VALUES ($1, $2, $3, 'NOTE')
-                ON CONFLICT (prompt_message_id) DO NOTHING
+                ON CONFLICT (prompt_message_id, user_id) DO NOTHING
             """, prompt.message_id, int(callback.from_user.id), signal_id)
         await callback.answer("Жду заметку.")
     except (ValueError, TypeError):
@@ -2645,7 +2706,7 @@ async def cb_signal_close(callback: CallbackQuery):
             await conn.execute("""
                 INSERT INTO signal_user_prompts (prompt_message_id, user_id, signal_id, kind)
                 VALUES ($1, $2, $3, 'EXIT')
-                ON CONFLICT (prompt_message_id) DO NOTHING
+                ON CONFLICT (prompt_message_id, user_id) DO NOTHING
             """, prompt.message_id, int(callback.from_user.id), signal_id)
         await callback.answer("Жду цену выхода.")
     except (ValueError, TypeError):
@@ -2666,6 +2727,50 @@ async def handle_signal_journal_reply(message: Message):
                 WHERE prompt_message_id = $1 AND user_id = $2
             """, message.reply_to_message.message_id, int(message.from_user.id))
             if not prompt:
+                risk_prompt = await conn.fetchrow("""
+                    SELECT kind FROM user_risk_prompts
+                    WHERE prompt_message_id = $1 AND user_id = $2
+                """, message.reply_to_message.message_id, int(message.from_user.id))
+                if not risk_prompt:
+                    return
+                risk_kind = str(risk_prompt["kind"])
+                try:
+                    raw_value = (message.text or "").strip().replace(",", ".").replace(" ", "")
+                    value = float(raw_value)
+                    if not math.isfinite(value) or value <= 0:
+                        raise ValueError
+                    limits = {"RISK_PCT": 5.0, "DAILY_LOSS": 20.0, "LEVERAGE": 20.0}
+                    if risk_kind in limits and value > limits[risk_kind]:
+                        await message.reply(f"Значение должно быть не больше {limits[risk_kind]:g}.")
+                        return
+                    if risk_kind == "LEVERAGE" and value < 1:
+                        await message.reply("Плечо должно быть не меньше 1.")
+                        return
+                except (TypeError, ValueError):
+                    await message.reply("Не распознал число. Введи положительное число, например 1000 или 0.5.")
+                    return
+                column = {
+                    "CAPITAL": "capital",
+                    "RISK_PCT": "risk_pct",
+                    "DAILY_LOSS": "max_daily_loss_pct",
+                    "LEVERAGE": "leverage",
+                }[risk_kind]
+                async with conn.transaction():
+                    await conn.execute(f"""
+                        INSERT INTO user_risk_settings (user_id, {column})
+                        VALUES ($1, $2)
+                        ON CONFLICT (user_id) DO UPDATE
+                        SET {column} = EXCLUDED.{column}, updated_at = NOW()
+                    """, int(message.from_user.id), value)
+                    await conn.execute("""
+                        DELETE FROM user_risk_prompts
+                        WHERE prompt_message_id = $1 AND user_id = $2
+                    """, message.reply_to_message.message_id, int(message.from_user.id))
+                await message.reply("Настройка сохранена.")
+                await message.answer(
+                    await _render_user_risk(int(message.from_user.id)),
+                    reply_markup=_risk_keyboard(int(message.from_user.id)),
+                )
                 return
             signal_id, kind = int(prompt["signal_id"]), str(prompt["kind"])
             price = None
@@ -2730,10 +2835,102 @@ async def handle_signal_journal_reply(message: Message):
         await message.reply("Не удалось сохранить запись. Проверь журнал или попробуй ещё раз.")
 
 
+def _risk_keyboard(user_id: int, market: str | None = None):
+    rows = [
+        [InlineKeyboardButton(text="💰 Капитал", callback_data="risk_edit:CAPITAL"),
+         InlineKeyboardButton(text="🎯 Риск на сделку", callback_data="risk_edit:RISK_PCT")],
+        [InlineKeyboardButton(text="🛑 Дневной лимит", callback_data="risk_edit:DAILY_LOSS"),
+         InlineKeyboardButton(text="⚖️ Плечо", callback_data="risk_edit:LEVERAGE")],
+        [InlineKeyboardButton(text="Spot", callback_data="risk_market:spot"),
+         InlineKeyboardButton(text="Perpetual", callback_data="risk_market:perpetual")],
+        [InlineKeyboardButton(text="🏠 Терминал", callback_data="back")],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def _render_user_risk(user_id: int) -> str:
+    if _DB_POOL is None:
+        return "🛡 <b>МОЙ РИСК</b>\\n\\nPostgreSQL не подключён — настройки не сохранены."
+    async with _DB_POOL.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT capital, risk_pct, max_daily_loss_pct, market, leverage FROM user_risk_settings WHERE user_id = $1",
+            user_id,
+        )
+    if not row:
+        row = {"capital": None, "risk_pct": None, "max_daily_loss_pct": None, "market": None, "leverage": 1}
+    fmt = lambda value, suffix="": (f"{float(value):,.4g}{suffix}" if value is not None else "не задано")
+    market_label = {"spot": "Spot", "perpetual": "Perpetual"}.get(row["market"], "не выбран")
+    return "\\n".join([
+        "🛡 <b>МОЙ РИСК</b>",
+        "<i>Персональные настройки хранятся отдельно для твоего Telegram ID</i>",
+        "",
+        f"Капитал: <b>{fmt(row['capital'])}</b>",
+        f"Риск на сделку: <b>{fmt(row['risk_pct'], '%')}</b>",
+        f"Дневной лимит убытка: <b>{fmt(row['max_daily_loss_pct'], '%')}</b>",
+        f"Рынок: <b>{market_label}</b>",
+        f"Плечо для расчёта: <b>{fmt(row['leverage'], 'x')}</b>",
+        "",
+        "Укажи параметры кнопками ниже. Пока капитал, риск и рынок не заданы, объём позиции не рассчитывается.",
+        "Размер позиции будет считаться от расстояния до стопа. Плечо меняет оценку маржи, но не допустимый убыток.",
+        "Расчёт предварительный: без комиссий, funding, проскальзывания и биржевых шагов количества.",
+    ])
+
+
 @router.callback_query(F.data == "risk")
 async def cb_risk(callback: CallbackQuery):
-    await callback.message.edit_text(render_risk_page(), reply_markup=section_keyboard())
     await callback.answer()
+    user_id = int(callback.from_user.id)
+    await callback.message.edit_text(await _render_user_risk(user_id), reply_markup=_risk_keyboard(user_id))
+
+
+@router.callback_query(F.data.startswith("risk_edit:"))
+async def cb_risk_edit(callback: CallbackQuery):
+    if _DB_POOL is None or callback.from_user is None:
+        await callback.answer("Хранилище недоступно.", show_alert=True)
+        return
+    kind = callback.data.split(":", 1)[1]
+    prompts = {
+        "CAPITAL": ("Введи размер капитала в USDT (например, 1000).", "Капитал USDT"),
+        "RISK_PCT": ("Введи риск на одну сделку в процентах (например, 0.5). Допустимо больше 0 и не более 5%.", "Риск %"),
+        "DAILY_LOSS": ("Введи максимальный дневной убыток в процентах от капитала (например, 2). Допустимо больше 0 и не более 20%.", "Дневной лимит %"),
+        "LEVERAGE": ("Введи плечо для расчёта Perpetual (например, 3). Допустимо от 1 до 20.", "Плечо"),
+    }
+    if kind not in prompts:
+        await callback.answer("Неизвестный параметр.", show_alert=True)
+        return
+    prompt = await callback.message.answer(
+        prompts[kind][0],
+        reply_markup=ForceReply(selective=True, input_field_placeholder=prompts[kind][1]),
+    )
+    async with _DB_POOL.acquire() as conn:
+        await conn.execute("""
+            INSERT INTO user_risk_prompts (prompt_message_id, user_id, kind)
+            VALUES ($1, $2, $3)
+            ON CONFLICT (prompt_message_id, user_id) DO NOTHING
+        """, prompt.message_id, int(callback.from_user.id), kind)
+    await callback.answer("Жду значение.")
+
+
+@router.callback_query(F.data.startswith("risk_market:"))
+async def cb_risk_market(callback: CallbackQuery):
+    if _DB_POOL is None or callback.from_user is None:
+        await callback.answer("Хранилище недоступно.", show_alert=True)
+        return
+    market = callback.data.split(":", 1)[1]
+    if market not in ("spot", "perpetual"):
+        await callback.answer("Неизвестный рынок.", show_alert=True)
+        return
+    async with _DB_POOL.acquire() as conn:
+        await conn.execute("""
+            INSERT INTO user_risk_settings (user_id, market)
+            VALUES ($1, $2)
+            ON CONFLICT (user_id) DO UPDATE SET market = EXCLUDED.market, updated_at = NOW()
+        """, int(callback.from_user.id), market)
+    await callback.answer("Рынок сохранён.")
+    await callback.message.edit_text(
+        await _render_user_risk(int(callback.from_user.id)),
+        reply_markup=_risk_keyboard(int(callback.from_user.id), market),
+    )
 
 
 @router.callback_query(F.data == "journal")
@@ -3104,6 +3301,26 @@ async def init_database() -> None:
                     user_id BIGINT NOT NULL,
                     signal_id BIGINT NOT NULL REFERENCES signals(id) ON DELETE CASCADE,
                     kind TEXT NOT NULL CHECK (kind IN ('ENTRY', 'NOTE', 'EXIT')),
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (prompt_message_id, user_id)
+                )
+            """)
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS user_risk_settings (
+                    user_id BIGINT PRIMARY KEY,
+                    capital DOUBLE PRECISION,
+                    risk_pct DOUBLE PRECISION,
+                    max_daily_loss_pct DOUBLE PRECISION,
+                    market TEXT CHECK (market IN ('spot', 'perpetual')),
+                    leverage DOUBLE PRECISION NOT NULL DEFAULT 1,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS user_risk_prompts (
+                    prompt_message_id BIGINT NOT NULL,
+                    user_id BIGINT NOT NULL,
+                    kind TEXT NOT NULL CHECK (kind IN ('CAPITAL', 'RISK_PCT', 'DAILY_LOSS', 'LEVERAGE')),
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                     PRIMARY KEY (prompt_message_id, user_id)
                 )
