@@ -173,7 +173,7 @@ def render_coin_overview(state: dict) -> str:
     coin = state.get("coin", "—")
     status = state.get("status", "NONE")
     if not state.get("ok"):
-        return "\\n".join([
+        return "\n".join([
             "╭━━━━━━━━━━━━━━━━━━━━╮",
             f"      🪙 <b>{coin}</b> · {STATUS.get(status, '⚪')}",
             "╰━━━━━━━━━━━━━━━━━━━━╯",
@@ -183,7 +183,7 @@ def render_coin_overview(state: dict) -> str:
             "⏳ Котировки сейчас недоступны.",
             "Нажми «Обновить» или вернись к обзору рынка.",
         ])
-    return "\\n".join([
+    return "\n".join([
         "╭━━━━━━━━━━━━━━━━━━━━╮",
         f"      🪙 <b>{coin}</b> · {STATUS.get(status, '⚪')} <b>{STATUS_LABEL.get(status, 'Нет статуса')}</b>",
         "╰━━━━━━━━━━━━━━━━━━━━╯",
@@ -201,7 +201,7 @@ def render_coin_overview(state: dict) -> str:
 def render_technical_details(state: dict) -> str:
     coin = state.get("coin", "—")
     if not state.get("ok"):
-        return f"📋 <b>ТЕХНИЧЕСКИЙ АНАЛИЗ · {coin}</b>\\n\\nКотировки BingX недоступны. Обнови данные и попробуй снова."
+        return f"📋 <b>ТЕХНИЧЕСКИЙ АНАЛИЗ · {coin}</b>\n\nКотировки BingX недоступны. Обнови данные и попробуй снова."
     rsi = state.get("rsi")
     rsi_text = f"{float(rsi):.1f}" if rsi is not None else "н/д"
     if rsi is None:
@@ -215,7 +215,7 @@ def render_technical_details(state: dict) -> str:
     atr = state.get("atr")
     atr_pct = state.get("atr_pct")
     atr_text = f"{_price(atr)} · {float(atr_pct):.2f}%" if atr is not None and atr_pct is not None else "н/д"
-    return "\\n".join([
+    return "\n".join([
         "╭━━━━━━━━━━━━━━━━━━━━╮",
         f"    📐 <b>АНАЛИЗ · {coin}</b>",
         "╰━━━━━━━━━━━━━━━━━━━━╯",
