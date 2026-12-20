@@ -3441,13 +3441,6 @@ async def ensure_personal_tables(conn) -> None:
         ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS realized_pnl_pct DOUBLE PRECISION
     """)
     await conn.execute("""
-        ALTER TABLE signal_user_prompts DROP CONSTRAINT IF EXISTS signal_user_prompts_kind_check
-    """)
-    await conn.execute("""
-        ALTER TABLE signal_user_prompts ADD CONSTRAINT signal_user_prompts_kind_check
-        CHECK (kind IN ('ENTRY', 'NOTE', 'EXIT', 'QUANTITY', 'COSTS'))
-    """)
-    await conn.execute("""
         CREATE TABLE IF NOT EXISTS signal_user_notes (
             signal_id BIGINT NOT NULL REFERENCES signals(id) ON DELETE CASCADE,
             user_id BIGINT NOT NULL,
@@ -3461,10 +3454,17 @@ async def ensure_personal_tables(conn) -> None:
             prompt_message_id BIGINT NOT NULL,
             user_id BIGINT NOT NULL,
             signal_id BIGINT NOT NULL REFERENCES signals(id) ON DELETE CASCADE,
-            kind TEXT NOT NULL CHECK (kind IN ('ENTRY', 'NOTE', 'EXIT')),
+            kind TEXT NOT NULL CHECK (kind IN ('ENTRY', 'NOTE', 'EXIT', 'QUANTITY', 'COSTS')),
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             PRIMARY KEY (prompt_message_id, user_id)
         )
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_prompts DROP CONSTRAINT IF EXISTS signal_user_prompts_kind_check
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_prompts ADD CONSTRAINT signal_user_prompts_kind_check
+        CHECK (kind IN ('ENTRY', 'NOTE', 'EXIT', 'QUANTITY', 'COSTS'))
     """)
     await conn.execute("""
         CREATE TABLE IF NOT EXISTS user_risk_settings (
