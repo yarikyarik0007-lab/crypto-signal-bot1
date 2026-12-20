@@ -16,7 +16,7 @@ FEEDS = (
 MAX_AGE = timedelta(hours=6)
 CACHE_TTL_SECONDS = 300
 SEVERE_TERMS = (
-    "hack", "hacked", "exploit", "breach", "stolen", "security incident",
+    "hack", "hacked", "exploit", "exploited", "breach", "breached", "compromised", "attack", "attacked", "stolen", "security incident",
     "delist", "delisted", "delisting", "trading suspended", "suspension",
     "outage", "withdrawals halted", "insolvency", "bankruptcy", "lawsuit",
     "sued", "regulator probe", "investigation", "frozen funds",
