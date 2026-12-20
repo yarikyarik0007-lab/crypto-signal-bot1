@@ -106,7 +106,7 @@ def parse_rss_feed(xml_text: str, source: str, now: datetime | None = None) -> l
 
 def _has_severe_term(text: str) -> bool:
     for term in SEVERE_TERMS:
-        pattern = r"(?<![a-z0-9])" + r"\\s+".join(re.escape(part) for part in term.split()) + r"(?![a-z0-9])"
+        pattern = r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])"
         if re.search(pattern, text):
             return True
     return False
