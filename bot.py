@@ -3082,7 +3082,8 @@ async def _render_user_risk(user_id: int) -> str:
         "",
         "Укажи параметры кнопками ниже. Пока капитал, риск и рынок не заданы, объём позиции не рассчитывается.",
         "Размер позиции будет считаться от расстояния до стопа. Плечо меняет оценку маржи, но не допустимый убыток.",
-        "Дневной лимит пока сохраняется как ориентир и не блокирует сделки автоматически.",
+        "Дневной лимит останавливает новые расчёты позиции только после достижения порога по закрытым сделкам из журнала.",
+        "Открытый плавающий PnL, незаписанные сделки и будущие комиссии в этот контроль не входят — это не биржевой защитный лимит.",
         "Расчёт предварительный: без комиссий, funding, проскальзывания и биржевых шагов количества.",
     ])
 
@@ -3227,8 +3228,8 @@ async def cb_journal(callback: CallbackQuery):
                 direction = str(row["direction"]).upper()
                 emoji = "🟢" if direction == "LONG" else "🔴"
                 status = str(row["status"]).upper()
-                result = f" · {float(row['result_r']):+.2f}R" if row["result_r"] is not None else ""
-                stamp = row["closed_at"] or row["created_at"]
+                result = f" · стратегия {float(row['result_r']):+.2f}R" if row["result_r"] is not None else ""
+                stamp = row["user_closed_at"] or row["created_at"]
                 date = stamp.strftime("%d.%m %H:%M UTC") if stamp else "время н/д"
                 decision = {
                     "ENTERED": "✅ Ты отметил, что вошёл",
@@ -3240,8 +3241,8 @@ async def cb_journal(callback: CallbackQuery):
                     f"TP {_format_price(row['take_profit'])}\n"
                     f"Твой вход: {_format_price(row['actual_entry_price'])} · выход: {_format_price(row['user_exit_price'])}\n"
                     f"Количество: {_format_price(row['actual_quantity'])} · {decision}"
-                    + (f" · {float(row['user_realized_r']):+.2f}R" if row["user_realized_r"] is not None else "")
-                    + (f" · {float(row['realized_pnl_usd']):+.2f} USDT ({float(row['realized_pnl_pct']):+.2f}%)" if row["realized_pnl_usd"] is not None and row["realized_pnl_pct"] is not None else "")
+                    + (f" · твой результат: {float(row['user_realized_r']):+.2f}R" if row["user_realized_r"] is not None else "")
+                    + (f" · PnL {float(row['realized_pnl_usd']):+.2f} USDT ({float(row['realized_pnl_pct']):+.2f}%)" if row["realized_pnl_usd"] is not None and row["realized_pnl_pct"] is not None else "")
                     + f"\n<i>{date}</i>"
                 )
                 if row["user_decision"] == "ENTERED" and row["actual_entry_price"] is not None:
