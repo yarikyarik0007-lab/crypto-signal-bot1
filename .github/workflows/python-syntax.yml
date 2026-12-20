@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - c4.2-live-signals-db
+      - feature/tradingview-navigation
 
 permissions:
   contents: read
