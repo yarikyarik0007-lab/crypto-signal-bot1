@@ -6,6 +6,8 @@ from terminal_ui import (
     section_keyboard,
     render_risk_page,
     render_settings_page,
+    render_coin_overview,
+    render_technical_details,
 )
 
 
