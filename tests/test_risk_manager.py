@@ -71,3 +71,12 @@ def test_non_finite_inputs_are_rejected():
             direction="LONG", market="spot", capital=1000,
             risk_pct=float("nan"), entry=10, stop=9,
         )
+
+
+
+def test_overflowing_position_plan_is_rejected():
+    with pytest.raises(ValueError):
+        calculate_position_plan(
+            direction="LONG", market="spot", capital=1e308,
+            risk_pct=100, entry=1e308, stop=1,
+        )
