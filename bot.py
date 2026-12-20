@@ -18,6 +18,8 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiohttp import web
 from signal_format import format_signal_message
 from tradingview import tradingview_chart_url
+from terminal_ui import (render_terminal_home, terminal_home_keyboard, render_market,
+                          market_keyboard, section_keyboard, render_risk_page, render_settings_page)
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
@@ -1533,14 +1535,7 @@ def _group_lines(states: dict, statuses: tuple) -> list:
 
 
 def render_main_menu(states: dict) -> str:
-    active = _group_lines(states, ("LONG", "SHORT"))
-    forming = _group_lines(states, ("INTEREST_ZONE", "WAIT"))
-    lines = ["🤖 <b>Crypto Signals</b>", DATA_NOTE, "", "🔥 <b>Активные:</b>"]
-    lines += active if active else ["пока нет"]
-    lines += ["", "👀 <b>Формируются:</b>"]
-    lines += forming if forming else ["пока нет"]
-    lines += ["", "Выберите монету 👇", "Что значат цвета — в «Памятке»"]
-    return "\n".join(lines)
+    return render_terminal_home(states)
 
 
 def render_coin_card(state: dict) -> str:
@@ -2038,21 +2033,7 @@ async def render_stats() -> str:
 
 
 def main_menu_keyboard(states: dict) -> InlineKeyboardMarkup:
-    builder = InlineKeyboardBuilder()
-    for coin in COINS:
-        status = states[coin]["status"]
-        emoji = STATUS_EMOJI[status]
-        builder.button(text=f"{emoji} {coin}", callback_data=f"coin:{coin}")
-    builder.adjust(3)
-    builder.row(
-        InlineKeyboardButton(text="🔄 Обновить", callback_data="refresh"),
-        InlineKeyboardButton(text="📊 Статистика", callback_data="stats"),
-    )
-    builder.row(
-        InlineKeyboardButton(text="ℹ️ Памятка", callback_data="legend"),
-        InlineKeyboardButton(text="☰ Ещё", callback_data="more"),
-    )
-    return builder.as_markup()
+    return terminal_home_keyboard(states)
 
 
 def more_keyboard() -> InlineKeyboardMarkup:
@@ -2491,6 +2472,144 @@ async def cmd_dbtest(message: Message):
         await message.answer(
             "❌ Ошибка чтения PostgreSQL. Подробности — в логах Render."
         )
+
+
+@router.callback_query(F.data == "market")
+async def cb_market(callback: CallbackQuery):
+    states = get_all_states()
+    await callback.message.edit_text(render_market(states), reply_markup=market_keyboard(states))
+    await callback.answer()
+
+
+@router.callback_query(F.data == "market_refresh")
+async def cb_market_refresh(callback: CallbackQuery):
+    await callback.answer("Обновляю котировки BingX…")
+    await refresh_all_market_data()
+    states = get_all_states()
+    await callback.message.edit_text(render_market(states), reply_markup=market_keyboard(states))
+
+
+@router.callback_query(F.data == "coins")
+async def cb_coins(callback: CallbackQuery):
+    states = get_all_states()
+    await callback.message.edit_text(
+        "🪙 <b>МОИ МОНЕТЫ</b>\nВыбери актив, чтобы открыть карточку и технические детали.",
+        reply_markup=market_keyboard(states),
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "signals")
+async def cb_signals(callback: CallbackQuery):
+    await callback.answer()
+    lines = ["🎯 <b>СИГНАЛЫ</b>", "<i>Только сохранённые live-сетапы стратегии</i>", ""]
+    builder = InlineKeyboardBuilder()
+    if _DB_POOL is None:
+        lines.append("⚠️ PostgreSQL пока не подключён.")
+    else:
+        try:
+            async with _DB_POOL.acquire() as conn:
+                rows = await conn.fetch("""
+                    SELECT coin, direction, entry_price, stop_loss, take_profit,
+                           score, regime, created_at
+                    FROM signals
+                    WHERE source = 'live' AND status = 'ACTIVE'
+                    ORDER BY created_at DESC LIMIT 10
+                """)
+            if not rows:
+                lines.append("Сейчас активных сетапов нет.")
+                lines.append("Бот продолжает сканировать рынок и отправит прошедшие фильтры сигналы в канал.")
+            for row in rows:
+                coin = str(row["coin"]).upper()
+                direction = str(row["direction"]).upper()
+                emoji = "🟢" if direction == "LONG" else "🔴"
+                lines += [
+                    f"{emoji} <b>{coin} · {direction}</b>",
+                    f"Вход: <code>{float(row['entry_price']):,.6g}</code>  ·  "
+                    f"Стоп: <code>{float(row['stop_loss']):,.6g}</code>",
+                    f"Цель: <code>{float(row['take_profit']):,.6g}</code>  ·  "
+                    f"Score: {row['score'] if row['score'] is not None else 'н/д'}",
+                    f"Режим: {html.escape(str(row['regime'] or 'н/д'))}",
+                    "",
+                ]
+                builder.row(InlineKeyboardButton(
+                    text=f"📈 {coin} · TradingView",
+                    url=tradingview_chart_url(coin),
+                ))
+        except Exception:
+            logging.exception("Could not render active signals")
+            lines.append("❌ Не удалось загрузить сигналы из PostgreSQL.")
+    builder.row(
+        InlineKeyboardButton(text="🔄 Обновить", callback_data="signals"),
+        InlineKeyboardButton(text="🏠 Терминал", callback_data="back"),
+    )
+    await callback.message.edit_text("\n".join(lines), reply_markup=builder.as_markup())
+
+
+@router.callback_query(F.data == "risk")
+async def cb_risk(callback: CallbackQuery):
+    await callback.message.edit_text(render_risk_page(), reply_markup=section_keyboard())
+    await callback.answer()
+
+
+@router.callback_query(F.data == "journal")
+async def cb_journal(callback: CallbackQuery):
+    await callback.answer()
+    lines = ["📒 <b>ЖУРНАЛ СИГНАЛОВ</b>", "<i>История обнаруженных сетапов и их исходов</i>", ""]
+    if _DB_POOL is None:
+        lines.append("⚠️ PostgreSQL пока не подключён.")
+    else:
+        try:
+            async with _DB_POOL.acquire() as conn:
+                rows = await conn.fetch("""
+                    SELECT coin, direction, status, entry_price, stop_loss,
+                           take_profit, result_r, created_at, closed_at
+                    FROM signals
+                    WHERE source = 'live'
+                    ORDER BY created_at DESC LIMIT 12
+                """)
+            if not rows:
+                lines.append("Записей пока нет. Новые live-сигналы появятся здесь автоматически.")
+            for row in rows:
+                direction = str(row["direction"]).upper()
+                emoji = "🟢" if direction == "LONG" else "🔴"
+                status = str(row["status"]).upper()
+                result = f" · {float(row['result_r']):+.2f}R" if row["result_r"] is not None else ""
+                stamp = row["closed_at"] or row["created_at"]
+                date = stamp.strftime("%d.%m %H:%M UTC") if stamp else "время н/д"
+                lines.append(
+                    f"{emoji} <b>{row['coin']} {direction}</b> · {html.escape(status)}{result}\n"
+                    f"Вход {_format_price(row['entry_price'])} · SL {_format_price(row['stop_loss'])} · "
+                    f"TP {_format_price(row['take_profit'])}\n"
+                    f"<i>{date}</i>"
+                )
+                lines.append("")
+        except Exception:
+            logging.exception("Could not render live journal")
+            lines.append("❌ Не удалось загрузить журнал из PostgreSQL.")
+    await callback.message.edit_text("\n".join(lines), reply_markup=section_keyboard())
+
+
+def _format_price(value):
+    if value is None:
+        return "—"
+    try:
+        number = float(value)
+        return f"{number:,.6g}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+@router.callback_query(F.data == "analytics")
+async def cb_analytics(callback: CallbackQuery):
+    await callback.answer()
+    await callback.message.edit_text(await render_stats(), reply_markup=section_keyboard())
+
+
+@router.callback_query(F.data == "settings")
+async def cb_settings(callback: CallbackQuery):
+    await callback.message.edit_text(render_settings_page(), reply_markup=section_keyboard())
+    await callback.answer()
 
 
 @router.callback_query(F.data == "back")
