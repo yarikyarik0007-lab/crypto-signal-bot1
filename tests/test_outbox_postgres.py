@@ -290,3 +290,42 @@ async def test_personal_risk_and_journal_schema_is_idempotent_and_user_scoped(pg
     assert tuple(user_202) == (800, 1, "spot")
     assert pnl.net_pnl_usd == pytest.approx(19.48)
     assert stored_pnl == pytest.approx(19.48)
+
+
+
+@pytest.mark.asyncio
+async def test_personal_analytics_is_user_scoped_and_calculates_metrics(pg_env):
+    pool, _ = pg_env
+    async with pool.acquire() as conn:
+        await bot.ensure_personal_tables(conn)
+        btc_id = await conn.fetchval(
+            "INSERT INTO signals (coin, direction, entry_price, stop_loss, take_profit) "
+            "VALUES ('BTC', 'LONG', 100, 95, 110) RETURNING id"
+        )
+        eth_id = await conn.fetchval(
+            "INSERT INTO signals (coin, direction, entry_price, stop_loss, take_profit) "
+            "VALUES ('ETH', 'SHORT', 100, 105, 90) RETURNING id"
+        )
+        await conn.execute("""
+            INSERT INTO signal_user_actions
+                (signal_id, user_id, decision, closed_at, realized_pnl_usd,
+                 realized_pnl_pct, realized_r, updated_at)
+            VALUES
+                ($1, 101, 'ENTERED', NOW(), 19.48, 1.948, 2.0, NOW()),
+                ($2, 101, 'ENTERED', NOW(), -5.00, -0.5, -1.0, NOW()),
+                ($1, 202, 'ENTERED', NOW(), 100.0, 10.0, 4.0, NOW())
+        """, btc_id, eth_id)
+
+    previous_pool = bot._DB_POOL
+    bot._DB_POOL = pool
+    try:
+        report = await bot.render_personal_analytics(101, 30)
+    finally:
+        bot._DB_POOL = previous_pool
+
+    assert "Закрыто сделок: <b>2</b>" in report
+    assert "Победы / убытки: <b>1 / 1</b>" in report
+    assert "Win rate: <b>50.0%</b>" in report
+    assert "Чистый PnL: <b>+14.48 USDT</b>" in report
+    assert "Profit Factor: <b>3.90</b>" in report
+    assert "+100.00 USDT" not in report
