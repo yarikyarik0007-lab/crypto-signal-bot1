@@ -348,8 +348,8 @@ async def test_personal_trade_monitor_notifies_once_per_state_and_tracks_stop(pg
         )
         await conn.execute("""
             INSERT INTO signal_user_actions
-                (signal_id, user_id, decision, actual_entry_price)
-            VALUES ($1, 101, 'ENTERED', 100)
+                (signal_id, user_id, decision, actual_entry_price, market_at_entry)
+            VALUES ($1, 101, 'ENTERED', 100, 'spot')
         """, signal_id)
 
     previous_pool, previous_bot = bot._DB_POOL, bot._BOT
