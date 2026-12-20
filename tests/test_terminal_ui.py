@@ -3,6 +3,7 @@ from terminal_ui import (
     render_market,
     terminal_home_keyboard,
     market_keyboard,
+    section_keyboard,
     render_risk_page,
     render_settings_page,
 )
@@ -16,33 +17,51 @@ def sample_states():
     }
 
 
+def callbacks(markup):
+    return {
+        button.callback_data
+        for row in markup.inline_keyboard
+        for button in row
+        if button.callback_data is not None
+    }
+
+
 def test_home_dashboard_summarizes_market_states():
     text = render_terminal_home(sample_states())
+    assert "\\n" in text
     assert "CRYPTO DESK" in text
-    assert "Активные сетапы: <b>1</b>" in text
-    assert "В ожидании: <b>1</b>" in text
+    assert "Сетапы: <b>1</b>" in text
+    assert "Внимание: <b>1</b>" in text
     assert "BTC" in text
+    assert "LONG" in text
 
 
-def test_home_keyboard_has_primary_sections():
-    markup = terminal_home_keyboard(sample_states())
-    callbacks = [button.callback_data for row in markup.inline_keyboard for button in row]
-    assert {"market", "signals", "risk", "journal", "analytics", "settings"} <= set(callbacks)
+def test_home_keyboard_has_all_primary_sections():
+    assert callbacks(terminal_home_keyboard(sample_states())) == {
+        "market", "signals", "risk", "journal", "analytics",
+        "settings", "coins", "refresh", "more", "legend",
+    }
 
 
 def test_market_page_groups_directional_and_waiting_statuses():
     text = render_market(sample_states())
     assert "ОБЗОР РЫНКА" in text
     assert "LONG" in text
-    assert "Ждём подтверждение" in text
+    assert "ЖДЁМ ПОДТВЕРЖДЕНИЕ" in text
 
 
-def test_market_keyboard_contains_all_coin_cards():
-    markup = market_keyboard(sample_states())
-    callbacks = [button.callback_data for row in markup.inline_keyboard for button in row]
-    assert {"coin:BTC", "coin:ETH", "coin:SOL"} <= set(callbacks)
+def test_market_keyboard_contains_all_coin_cards_and_navigation():
+    assert callbacks(market_keyboard(sample_states())) == {
+        "coin:BTC", "coin:ETH", "coin:SOL", "market_refresh", "back",
+    }
 
 
-def test_risk_and_settings_pages_are_transparent_about_unconfigured_values():
+def test_section_keyboard_keeps_navigation_available():
+    assert callbacks(section_keyboard()) == {
+        "market", "signals", "risk", "journal", "analytics", "settings", "back",
+    }
+
+
+def test_risk_and_settings_pages_are_transparent_about_configuration():
     assert "не будет придумывать размер позиции" in render_risk_page()
     assert "без автоторговли" in render_settings_page()
