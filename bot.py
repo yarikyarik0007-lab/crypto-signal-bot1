@@ -19,7 +19,8 @@ from aiohttp import web
 from signal_format import format_signal_message
 from tradingview import tradingview_chart_url
 from trade_journal import calculate_realized_r, parse_positive_price, calculate_realized_pnl
-from risk_manager import calculate_position_plan, calculate_reward_targets\nfrom signal_chart import render_signal_chart
+from risk_manager import calculate_position_plan, calculate_reward_targets
+from signal_chart import render_signal_chart
 from terminal_ui import (render_terminal_home, terminal_home_keyboard, render_market,
                           market_keyboard, section_keyboard, render_risk_page, render_settings_page)
 
