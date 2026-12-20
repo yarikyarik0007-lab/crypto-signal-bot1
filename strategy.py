@@ -252,6 +252,9 @@ def apply(g):
                 if sig:
                     sig["coin"] = coin
                     sig["score"] = score_data["score"]
+                    # Attach only closed candles used by this signal so the outbox
+                    # can render a self-contained chart without another market request.
+                    sig["chart_candles"] = k[-80:]
                     signal_id = await g["save_live_signal"](sig)
                     if signal_id > 0:
                         cache.update({
