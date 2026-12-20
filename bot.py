@@ -3131,11 +3131,11 @@ async def cb_journal(callback: CallbackQuery):
                     f"{emoji} <b>{row['coin']} {direction}</b> · {html.escape(status)}{result}\n"
                     f"Сигнал: {_format_price(row['entry_price'])} · SL {_format_price(row['stop_loss'])} · "
                     f"TP {_format_price(row['take_profit'])}\n"
-                    f"Твой вход: {_format_price(row['actual_entry_price'])} · выход: {_format_price(row['user_exit_price'])}\\n"
+                    f"Твой вход: {_format_price(row['actual_entry_price'])} · выход: {_format_price(row['user_exit_price'])}\n"
                     f"Количество: {_format_price(row['actual_quantity'])} · {decision}"
                     + (f" · {float(row['user_realized_r']):+.2f}R" if row["user_realized_r"] is not None else "")
                     + (f" · {float(row['realized_pnl_usd']):+.2f} USDT ({float(row['realized_pnl_pct']):+.2f}%)" if row["realized_pnl_usd"] is not None and row["realized_pnl_pct"] is not None else "")
-                    + f"\\n<i>{date}</i>"
+                    + f"\n<i>{date}</i>"
                 )
                 if row["user_decision"] == "ENTERED" and row["actual_entry_price"] is not None:
                     builder.row(
@@ -3148,7 +3148,15 @@ async def cb_journal(callback: CallbackQuery):
         except Exception:
             logging.exception("Could not render live journal")
             lines.append("❌ Не удалось загрузить журнал из PostgreSQL.")
-    await callback.message.edit_text("\n".join(lines), reply_markup=section_keyboard())
+    builder.row(
+        InlineKeyboardButton(text="🌐 Рынок", callback_data="market"),
+        InlineKeyboardButton(text="🎯 Сигналы", callback_data="signals"),
+    )
+    builder.row(
+        InlineKeyboardButton(text="📈 Аналитика", callback_data="analytics"),
+        InlineKeyboardButton(text="🏠 Терминал", callback_data="back"),
+    )
+    await callback.message.edit_text("\\n".join(lines), reply_markup=builder.as_markup())
 
 
 def _format_price(value):
