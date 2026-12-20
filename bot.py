@@ -982,7 +982,7 @@ async def notify_signal_expired(sig: dict) -> bool:
             await bot.send_message(
                 chat_id=SIGNAL_CHANNEL_ID,
                 text=(
-                    f"⛔ <b>СИГНАЛ ОТМЕНЁН · {html.escape(coin)} {html.escape(direction)}</b>\\n"
+                    f"⛔ <b>СИГНАЛ ОТМЕНЁН · {html.escape(coin)} {html.escape(direction)}</b>\n"
                     "Окно входа по 15-минутному сетапу истекло: стоп и тейк не были достигнуты. "
                     "Не открывай позицию по старому сообщению; дождись нового подтверждённого сигнала."
                 ),
