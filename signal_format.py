@@ -108,6 +108,7 @@ def format_signal_message(sig: dict) -> str:
         metric_labels = (
             ("rsi", "RSI 15м", ""),
             ("macd_hist", "MACD hist", ""),
+            ("macd_hist_change", "Изменение MACD hist", ""),
             ("volume_ratio", "Объём / средний", "×"),
             ("retest_level", "Уровень ретеста", ""),
             ("poc", "POC профиля объёма", ""),
