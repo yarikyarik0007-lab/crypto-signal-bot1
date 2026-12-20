@@ -231,3 +231,47 @@ async def test_pending_task_survives_pool_reconnect(pg_env):
             assert row["reason"] == "restart-check"
     finally:
         await reopened.close()
+
+
+
+@pytest.mark.asyncio
+async def test_personal_risk_and_journal_schema_is_idempotent_and_user_scoped(pg_env):
+    pool, _ = pg_env
+    async with pool.acquire() as conn:
+        await bot.ensure_personal_tables(conn)
+        await bot.ensure_personal_tables(conn)
+        signal_id = await conn.fetchval(
+            "INSERT INTO signals (coin, direction, entry_price, stop_loss) "
+            "VALUES ('BTC', 'LONG', 100, 95) RETURNING id"
+        )
+        await conn.execute(
+            "INSERT INTO signal_user_actions (signal_id, user_id, decision) "
+            "VALUES ($1, 101, 'ENTERED'), ($1, 202, 'SKIPPED')",
+            signal_id,
+        )
+        await conn.execute(
+            "INSERT INTO signal_user_prompts (prompt_message_id, user_id, signal_id, kind) "
+            "VALUES (555, 101, $1, 'ENTRY'), (555, 202, $1, 'NOTE')",
+            signal_id,
+        )
+        await conn.execute(
+            "INSERT INTO user_risk_settings (user_id, capital, risk_pct, market) "
+            "VALUES (101, 2500, 0.5, 'perpetual'), (202, 800, 1, 'spot')"
+        )
+        action_count = await conn.fetchval(
+            "SELECT COUNT(*) FROM signal_user_actions WHERE signal_id = $1",
+            signal_id,
+        )
+        prompt_count = await conn.fetchval(
+            "SELECT COUNT(*) FROM signal_user_prompts WHERE prompt_message_id = 555",
+        )
+        user_101 = await conn.fetchrow(
+            "SELECT capital, risk_pct, market FROM user_risk_settings WHERE user_id = 101"
+        )
+        user_202 = await conn.fetchrow(
+            "SELECT capital, risk_pct, market FROM user_risk_settings WHERE user_id = 202"
+        )
+    assert action_count == 2
+    assert prompt_count == 2
+    assert tuple(user_101) == (2500, 0.5, "perpetual")
+    assert tuple(user_202) == (800, 1, "spot")
