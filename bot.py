@@ -3797,7 +3797,11 @@ async def fetch_current_market_price(coin: str, market: str) -> float | None:
     payload = await _get_json(f"{BINGX_BASE}{path}", {"symbol": BINGX_SYMBOL[coin]})
     data = payload.get("data") if isinstance(payload, dict) else None
     if isinstance(data, list):
-        item = next((row for row in data if row.get("symbol") == BINGX_SYMBOL[coin]), data[0] if data else None)
+        data_rows = [row for row in data if isinstance(row, dict)]
+        item = next(
+            (row for row in data_rows if row.get("symbol") == BINGX_SYMBOL[coin]),
+            data_rows[0] if data_rows else None,
+        )
     elif isinstance(data, dict):
         item = data
     else:
