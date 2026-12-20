@@ -95,3 +95,30 @@ def calculate_position_plan(
         estimated_margin=margin,
         max_loss_before_costs=risk_amount,
     )
+
+
+
+def calculate_reward_targets(
+    direction: str,
+    entry: float,
+    stop: float,
+    multiples: tuple[float, ...] = (1.0, 2.0, 3.0),
+) -> tuple[float, ...]:
+    """Return price targets at fixed R multiples without changing a strategy's own TP."""
+    direction = str(direction).upper()
+    try:
+        entry, stop = float(entry), float(stop)
+        levels = tuple(float(value) for value in multiples)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Entry, stop and target multiples must be numeric") from exc
+    if direction not in {"LONG", "SHORT"}:
+        raise ValueError("Direction must be LONG or SHORT")
+    if not isfinite(entry) or not isfinite(stop) or entry <= 0 or stop <= 0:
+        raise ValueError("Entry and stop must be finite positive prices")
+    risk = entry - stop if direction == "LONG" else stop - entry
+    if risk <= 0:
+        raise ValueError("Stop is on the wrong side of entry")
+    if not levels or any(not isfinite(value) or value <= 0 for value in levels):
+        raise ValueError("Target multiples must be finite and positive")
+    sign = 1.0 if direction == "LONG" else -1.0
+    return tuple(entry + sign * risk * multiple for multiple in levels)
