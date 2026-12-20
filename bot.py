@@ -22,7 +22,8 @@ from trade_journal import calculate_realized_r, parse_positive_price, calculate_
 from risk_manager import calculate_position_plan, calculate_reward_targets
 from signal_chart import render_signal_chart
 from terminal_ui import (render_terminal_home, terminal_home_keyboard, render_market,
-                          market_keyboard, section_keyboard, render_risk_page, render_settings_page)
+                          market_keyboard, section_keyboard, render_risk_page, render_settings_page,
+                          render_coin_overview, render_technical_details)
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
