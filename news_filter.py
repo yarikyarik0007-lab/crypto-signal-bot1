@@ -21,18 +21,18 @@ SEVERE_TERMS = (
     "outage", "withdrawals halted", "insolvency", "bankruptcy", "lawsuit",
     "sued", "regulator probe", "investigation", "frozen funds",
 )
-COIN_ALIASES = {
-    "BTC": ("bitcoin", "btc"),
-    "ETH": ("ethereum", "ether", "eth"),
-    "SOL": ("solana", "sol"),
-    "XRP": ("ripple", "xrp"),
-    "BNB": ("bnb", "binance coin", "binance token"),
-    "DOGE": ("dogecoin", "doge"),
-    "ADA": ("cardano", "ada"),
-    "AVAX": ("avalanche", "avax"),
-    "LINK": ("chainlink", "link"),
-    "SUI": ("sui",),
-    "ZEC": ("zcash", "zec"),
+COIN_NAMES = {
+    "BTC": ("bitcoin",),
+    "ETH": ("ethereum", "ether"),
+    "SOL": ("solana",),
+    "XRP": ("ripple",),
+    "BNB": ("binance coin", "binance token"),
+    "DOGE": ("dogecoin",),
+    "ADA": ("cardano",),
+    "AVAX": ("avalanche",),
+    "LINK": ("chainlink",),
+    "SUI": ("sui network", "sui blockchain", "sui"),
+    "ZEC": ("zcash",),
 }
 
 _feed_cache: list[dict] = []
@@ -107,11 +107,19 @@ def parse_rss_feed(xml_text: str, source: str, now: datetime | None = None) -> l
 def match_coin_news(articles: list[dict], coin: str, now: datetime | None = None) -> dict:
     """Match coin-specific headlines; only severe, fresh headlines raise a risk flag."""
     now = now or datetime.now(timezone.utc)
-    aliases = COIN_ALIASES.get(str(coin).upper(), (str(coin).lower(),))
+    ticker = str(coin).upper()
+    names = COIN_NAMES.get(ticker, ())
     matched = []
     for article in articles:
-        text = f"{article.get('title', '')} {article.get('description', '')}".lower()
-        if not any(re.search(r"(?<![a-z0-9])" + re.escape(alias) + r"(?![a-z0-9])", text) for alias in aliases):
+        raw_text = f"{article.get('title', '')} {article.get('description', '')}"
+        text = raw_text.lower()
+        name_match = any(
+            re.search(r"(?<![a-z0-9])" + re.escape(name) + r"(?![a-z0-9])", text)
+            for name in names
+        )
+        # Tickers use case-sensitive uppercase matching to avoid common-word collisions (e.g. LINK).
+        ticker_match = bool(re.search(r"(?<![A-Z0-9])\\$?" + re.escape(ticker) + r"(?![A-Z0-9])", raw_text))
+        if not (name_match or ticker_match):
             continue
         published = _parse_date(article.get("published_at"))
         if published is None or now - published > MAX_AGE or published > now + timedelta(minutes=5):
