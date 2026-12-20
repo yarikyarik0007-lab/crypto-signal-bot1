@@ -146,6 +146,20 @@ def format_signal_message(sig: dict) -> str:
         if score_lines:
             lines.extend(["", "🧮 <b>ИЗ ЧЕГО СЛОЖИЛСЯ SCORE</b>", *score_lines])
 
+    news_context = sig.get("news_context")
+    if isinstance(news_context, dict):
+        news_status = str(news_context.get("status", "unavailable"))
+        news_lines = [str(news_context.get("note", "Новостной статус не подтверждён."))]
+        for headline in news_context.get("headlines", [])[:3]:
+            if not isinstance(headline, dict):
+                continue
+            severity = "🚨" if headline.get("severity") == "HIGH" else "📰"
+            source = html.escape(str(headline.get("source", "Источник")))
+            title = html.escape(str(headline.get("title", "")))
+            published = html.escape(str(headline.get("published_at", ""))[:16].replace("T", " "))
+            news_lines.append(f"{severity} {source} · {published} UTC: {title}")
+        lines.extend(["", "🗞 <b>НОВОСТНОЙ ФИЛЬТР</b>", *news_lines])
+
     entry_status = sig.get("entry_status")
     if entry_status:
         lines.extend(["", "🎯 <b>УСЛОВИЕ ВХОДА</b>", html.escape(str(entry_status))])
