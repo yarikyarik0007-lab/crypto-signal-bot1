@@ -19,7 +19,7 @@ from aiohttp import web
 from signal_format import format_signal_message
 from tradingview import tradingview_chart_url
 from trade_journal import calculate_realized_r, parse_positive_price, calculate_realized_pnl
-from risk_manager import calculate_position_plan
+from risk_manager import calculate_position_plan, calculate_reward_targets
 from terminal_ui import (render_terminal_home, terminal_home_keyboard, render_market,
                           market_keyboard, section_keyboard, render_risk_page, render_settings_page)
 
@@ -2525,11 +2525,21 @@ async def cb_signals(callback: CallbackQuery):
                 coin = str(row["coin"]).upper()
                 direction = str(row["direction"]).upper()
                 emoji = "🟢" if direction == "LONG" else "🔴"
+                target_text = "Ориентиры TP1/TP2/TP3: н/д"
+                if row["entry_price"] is not None and row["stop_loss"] is not None:
+                    try:
+                        t1, t2, t3 = calculate_reward_targets(
+                            direction, float(row["entry_price"]), float(row["stop_loss"])
+                        )
+                        target_text = f"Ориентиры 1R/2R/3R: <code>{t1:,.6g}</code> · <code>{t2:,.6g}</code> · <code>{t3:,.6g}</code>"
+                    except ValueError:
+                        pass
                 lines += [
                     f"{emoji} <b>{coin} · {direction}</b>",
                     f"Вход: <code>{float(row['entry_price']):,.6g}</code>  ·  "
                     f"Стоп: <code>{float(row['stop_loss']):,.6g}</code>",
-                    f"Цель: <code>{float(row['take_profit']):,.6g}</code>  ·  "
+                    target_text,
+                    f"TP стратегии: <code>{float(row['take_profit']):,.6g}</code>  ·  "
                     f"Score: {row['score'] if row['score'] is not None else 'н/д'}",
                     f"Режим: {html.escape(str(row['regime'] or 'н/д'))}",
                     "",
@@ -2646,6 +2656,9 @@ async def cb_signal_size(callback: CallbackQuery):
                 show_alert=True,
             )
             return
+        reward_targets = calculate_reward_targets(
+            str(signal["direction"]), float(signal["entry_price"]), float(signal["stop_loss"])
+        )
         plan = calculate_position_plan(
             direction=str(signal["direction"]),
             market=str(settings["market"]),
@@ -2660,6 +2673,7 @@ async def cb_signal_size(callback: CallbackQuery):
             f"Направление: <b>{plan.direction}</b> · рынок: <b>{plan.market.upper()}</b>",
             f"Вход: <code>{plan.entry:,.8g}</code>",
             f"Стоп: <code>{plan.stop:,.8g}</code> · дистанция: <b>{plan.stop_distance_pct:.2f}%</b>",
+            f"TP1 (1R): <code>{reward_targets[0]:,.8g}</code> · TP2 (2R): <code>{reward_targets[1]:,.8g}</code> · TP3 (3R): <code>{reward_targets[2]:,.8g}</code>",
             "",
             f"Капитал: <b>{plan.capital:,.2f} USDT</b>",
             f"Риск: <b>{plan.risk_pct:g}% = {plan.risk_amount:,.2f} USDT</b>",
@@ -2669,6 +2683,7 @@ async def cb_signal_size(callback: CallbackQuery):
             f"Результат закрытых сделок сегодня (UTC): <b>{daily_pnl:+.2f} USDT</b>",
             f"Дневной лимит: <b>{daily_limit_amount:,.2f} USDT</b>" if daily_limit_amount is not None else "Дневной лимит не задан",
             "",
+            "TP1/TP2/TP3 — уровни 1R/2R/3R от первоначального стопа, а не подтверждённые цели стратегии. Сверь их с ближайшими поддержками/сопротивлениями.",
             "Дневной контроль учитывает только сделки, которые ты полностью записал в журнал. Это не блокировка на бирже.",
             "Оценка до комиссий, funding, проскальзывания, контрактных множителей и округления по правилам биржи. Проверь доступную маржу и ликвидационный риск отдельно.",
         ])
