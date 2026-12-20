@@ -18,7 +18,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiohttp import web
 from signal_format import format_signal_message
 from tradingview import tradingview_chart_url
-from trade_journal import calculate_realized_r, parse_positive_price, calculate_realized_pnl
+from trade_journal import calculate_realized_r, parse_positive_price, calculate_realized_pnl, classify_trade_price_state
 from risk_manager import calculate_position_plan, calculate_reward_targets
 from signal_chart import render_signal_chart
 from terminal_ui import (render_terminal_home, terminal_home_keyboard, render_market,
@@ -46,6 +46,7 @@ DATA_NOTE = "📡 <i>Рыночные данные BingX</i>"
 _MARKET_CACHE: dict[str, dict] = {}
 _SESSION: aiohttp.ClientSession | None = None
 _DB_POOL: asyncpg.Pool | None = None
+_BOT: Bot | None = None
 _OUTBOX_READY = False
 _BACKTEST_ALL_RUNNING = False
 # C4.1: защита live-сигналов от повторного логирования.
@@ -2638,7 +2639,8 @@ async def cb_signal_decision(callback: CallbackQuery):
                 VALUES ($1, $2, $3)
                 ON CONFLICT (signal_id, user_id)
                 DO UPDATE SET decision = EXCLUDED.decision,
-                    actual_entry_price = NULL, capital_at_entry = NULL, actual_quantity = NULL,
+                    actual_entry_price = NULL, last_monitor_alert = NULL,
+                    last_monitor_alert_at = NULL, capital_at_entry = NULL, actual_quantity = NULL,
                     entry_fee_usd = NULL, exit_fee_usd = NULL, funding_fee_usd = NULL,
                     exit_price = NULL, realized_r = NULL, realized_pnl_usd = NULL,
                     realized_pnl_pct = NULL, closed_at = NULL, updated_at = NOW()
@@ -3636,6 +3638,8 @@ async def ensure_personal_tables(conn) -> None:
             decision TEXT NOT NULL CHECK (decision IN ('ENTERED', 'SKIPPED')),
             note TEXT,
             actual_entry_price DOUBLE PRECISION,
+            last_monitor_alert TEXT,
+            last_monitor_alert_at TIMESTAMPTZ,
             capital_at_entry DOUBLE PRECISION,
             actual_quantity DOUBLE PRECISION,
             entry_fee_usd DOUBLE PRECISION,
@@ -3659,6 +3663,12 @@ async def ensure_personal_tables(conn) -> None:
     """)
     await conn.execute("""
         ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS last_monitor_alert TEXT
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS last_monitor_alert_at TIMESTAMPTZ
     """)
     await conn.execute("""
         ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS capital_at_entry DOUBLE PRECISION
@@ -3728,6 +3738,129 @@ async def ensure_personal_tables(conn) -> None:
         )
     """)
 
+
+
+async def fetch_current_market_price(coin: str, market: str) -> float | None:
+    """Fetch a fresh public BingX last price for the selected market."""
+    coin = str(coin).upper()
+    if coin not in BINGX_SYMBOL or market not in ("spot", "perpetual"):
+        return None
+    path = (
+        "/openApi/spot/v2/ticker/price"
+        if market == "spot"
+        else "/openApi/swap/v1/ticker/price"
+    )
+    payload = await _get_json(f"{BINGX_BASE}{path}", {"symbol": BINGX_SYMBOL[coin]})
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if isinstance(data, list):
+        item = next((row for row in data if row.get("symbol") == BINGX_SYMBOL[coin]), data[0] if data else None)
+    elif isinstance(data, dict):
+        item = data
+    else:
+        item = None
+    if not isinstance(item, dict):
+        return None
+    try:
+        price = float(item.get("price"))
+        timestamp = item.get("timestamp", item.get("time"))
+        if not math.isfinite(price) or price <= 0:
+            return None
+        if timestamp is not None:
+            timestamp = int(timestamp)
+            if timestamp > 0 and abs(int(time.time() * 1000) - timestamp) > 60_000:
+                return None
+        return price
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+async def monitor_user_trades() -> None:
+    """Send per-user warnings when a manually entered trade nears or touches SL/TP."""
+    if _DB_POOL is None or _BOT is None:
+        return
+    async with _DB_POOL.acquire() as conn:
+        rows = await conn.fetch("""
+            SELECT a.signal_id, a.user_id, a.actual_entry_price, a.last_monitor_alert,
+                   s.coin, s.direction, s.stop_loss, s.take_profit, r.market
+            FROM signal_user_actions a
+            JOIN signals s ON s.id = a.signal_id
+            JOIN user_risk_settings r ON r.user_id = a.user_id
+            WHERE a.decision = 'ENTERED'
+              AND a.actual_entry_price IS NOT NULL
+              AND a.closed_at IS NULL
+              AND r.market IN ('spot', 'perpetual')
+            ORDER BY a.updated_at DESC
+            LIMIT 200
+        """)
+    price_cache = {}
+    for row in rows:
+        coin = str(row["coin"]).upper()
+        market = str(row["market"])
+        cache_key = (coin, market)
+        if cache_key not in price_cache:
+            price_cache[cache_key] = await fetch_current_market_price(coin, market)
+        current_price = price_cache[cache_key]
+        if current_price is None:
+            continue
+        try:
+            state = classify_trade_price_state(
+                row["direction"],
+                row["actual_entry_price"],
+                row["stop_loss"],
+                row["take_profit"],
+                current_price,
+            )
+        except (TypeError, ValueError):
+            logging.warning("Skipping malformed manual trade monitor row: signal_id=%s user_id=%s",
+                            row["signal_id"], row["user_id"])
+            continue
+
+        previous_state = row["last_monitor_alert"]
+        if state == previous_state:
+            continue
+        if state == "CLEAR":
+            if previous_state is not None:
+                async with _DB_POOL.acquire() as conn:
+                    await conn.execute("""
+                        UPDATE signal_user_actions
+                        SET last_monitor_alert = NULL, last_monitor_alert_at = NULL
+                        WHERE signal_id = $1 AND user_id = $2 AND closed_at IS NULL
+                    """, row["signal_id"], row["user_id"])
+            continue
+
+        labels = {
+            "STOP_HIT": ("⛔ Стоп-уровень достигнут", "Цена достигла или прошла стоп. Проверь фактическое исполнение на бирже."),
+            "TARGET_HIT": ("🎯 Целевой уровень достигнут", "Цена достигла или прошла тейк. Проверь фактическое исполнение на бирже."),
+            "NEAR_STOP": ("⚠️ Цена приблизилась к стопу", "Риск по позиции вырос: цена находится в пределах 0,25R от стопа."),
+            "NEAR_TARGET": ("🔔 Цена приблизилась к тейку", "Цена находится в пределах 0,25R от целевого уровня."),
+        }
+        title, detail = labels[state]
+        message_text = (
+            f"{title} · <b>{html.escape(coin)} {html.escape(str(row['direction']))}</b>\\n"
+            f"Сделка из журнала #{int(row['signal_id'])} · {market.upper()}\\n"
+            f"Текущая цена BingX: <code>{current_price:.8g}</code>\\n"
+            f"{detail}\\n"
+            "Бот не закрывает позицию и не подтверждает исполнение ордера. Проверь биржу и внеси фактическую цену выхода в журнал."
+        )
+        try:
+            await _BOT.send_message(
+                chat_id=int(row["user_id"]),
+                text=message_text,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(text="📈 Открыть в TradingView", url=tradingview_chart_url(coin, market))
+                ], [
+                    InlineKeyboardButton(text="📒 Открыть журнал", callback_data="journal:open")
+                ]]),
+            )
+            async with _DB_POOL.acquire() as conn:
+                await conn.execute("""
+                    UPDATE signal_user_actions
+                    SET last_monitor_alert = $1, last_monitor_alert_at = NOW()
+                    WHERE signal_id = $2 AND user_id = $3 AND closed_at IS NULL
+                """, state, row["signal_id"], row["user_id"])
+        except Exception:
+            logging.exception("Could not send manual trade monitor alert: signal_id=%s user_id=%s",
+                              row["signal_id"], row["user_id"])
 
 
 async def init_database() -> None:
@@ -4016,7 +4149,7 @@ async def cmd_dbindexes(message: Message):
 
 
 async def main():
-    global _SESSION
+    global _SESSION, _BOT
 
     if not BOT_TOKEN:
         raise RuntimeError(
@@ -4029,7 +4162,8 @@ async def main():
     await init_database()
     _SESSION = aiohttp.ClientSession()
 
-    bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    _BOT = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    bot = _BOT
     dp = Dispatcher()
     dp.include_router(router)
 
