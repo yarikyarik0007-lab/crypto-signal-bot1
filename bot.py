@@ -885,6 +885,8 @@ async def save_live_signal(sig: dict, source: str = "live") -> int:
                     "regime": regime,
                     "reason": reason,
                     "score": score,
+                    "score_items": sig.get("score_items", []),
+                    "indicators": sig.get("indicators", {}),
                     "chart_candles": sig.get("chart_candles", []),
                 }
                 await conn.execute("""
