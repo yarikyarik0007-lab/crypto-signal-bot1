@@ -18,7 +18,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiohttp import web
 from signal_format import format_signal_message
 from tradingview import tradingview_chart_url
-from trade_journal import calculate_realized_r, parse_positive_price
+from trade_journal import calculate_realized_r, parse_positive_price, calculate_realized_pnl
 from risk_manager import calculate_position_plan
 from terminal_ui import (render_terminal_home, terminal_home_keyboard, render_market,
                           market_keyboard, section_keyboard, render_risk_page, render_settings_page)
@@ -3252,6 +3252,12 @@ async def ensure_personal_tables(conn) -> None:
             decision TEXT NOT NULL CHECK (decision IN ('ENTERED', 'SKIPPED')),
             note TEXT,
             actual_entry_price DOUBLE PRECISION,
+            actual_quantity DOUBLE PRECISION,
+            entry_fee_usd DOUBLE PRECISION,
+            exit_fee_usd DOUBLE PRECISION,
+            funding_fee_usd DOUBLE PRECISION,
+            realized_pnl_usd DOUBLE PRECISION,
+            realized_pnl_pct DOUBLE PRECISION,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             PRIMARY KEY (signal_id, user_id)
         )
@@ -3268,6 +3274,31 @@ async def ensure_personal_tables(conn) -> None:
     """)
     await conn.execute("""
         ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS actual_quantity DOUBLE PRECISION
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS entry_fee_usd DOUBLE PRECISION
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS exit_fee_usd DOUBLE PRECISION
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS funding_fee_usd DOUBLE PRECISION
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS realized_pnl_usd DOUBLE PRECISION
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS realized_pnl_pct DOUBLE PRECISION
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_prompts DROP CONSTRAINT IF EXISTS signal_user_prompts_kind_check
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_prompts ADD CONSTRAINT signal_user_prompts_kind_check
+        CHECK (kind IN ('ENTRY', 'NOTE', 'EXIT', 'QUANTITY', 'COSTS'))
     """)
     await conn.execute("""
         CREATE TABLE IF NOT EXISTS signal_user_notes (
