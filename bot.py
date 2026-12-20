@@ -3188,6 +3188,12 @@ async def cb_risk_monitor_toggle(callback: CallbackQuery):
                 monitor_enabled = EXCLUDED.monitor_enabled,
                 updated_at = NOW()
         """, user_id, enabled)
+        if not enabled:
+            await conn.execute("""
+                UPDATE signal_user_actions
+                SET last_monitor_alert = NULL, last_monitor_alert_at = NULL
+                WHERE user_id = $1 AND closed_at IS NULL
+            """, user_id)
     await callback.answer("Мониторинг включён." if enabled else "Мониторинг выключен.")
     await callback.message.edit_text(
         await _render_user_risk(user_id),
