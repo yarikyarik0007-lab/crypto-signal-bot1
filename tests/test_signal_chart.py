@@ -20,7 +20,7 @@ def candles(count=30):
 
 def test_render_signal_chart_returns_png_bytes():
     result = render_signal_chart(candles(), "BTC", "LONG", 103, 102)
-    assert result.startswith(b"\\x89PNG\\r\\n\\x1a\\n")
+    assert result[:8] == bytes((137, 80, 78, 71, 13, 10, 26, 10))
     assert len(result) > 1000
 
 
