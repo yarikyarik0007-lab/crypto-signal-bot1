@@ -3095,10 +3095,18 @@ async def cb_risk_market(callback: CallbackQuery):
     )
 
 
-@router.callback_query(F.data == "journal")
+@router.callback_query(F.data.startswith("journal"))
 async def cb_journal(callback: CallbackQuery):
     await callback.answer()
-    lines = ["📒 <b>ЖУРНАЛ СИГНАЛОВ</b>", "<i>История обнаруженных сетапов и их исходов</i>", ""]
+    filter_key = callback.data.split(":", 1)[1] if ":" in callback.data else "all"
+    filter_sql = {
+        "all": "TRUE",
+        "open": "a.decision = 'ENTERED' AND a.actual_entry_price IS NOT NULL AND a.closed_at IS NULL",
+        "closed": "a.decision = 'ENTERED' AND a.closed_at IS NOT NULL",
+        "skipped": "a.decision = 'SKIPPED'",
+    }.get(filter_key, "TRUE")
+    filter_title = {"all": "Все", "open": "Открытые", "closed": "Закрытые", "skipped": "Пропущенные"}.get(filter_key, "Все")
+    lines = ["📒 <b>ЖУРНАЛ СДЕЛОК</b>", f"<i>Фильтр: {filter_title}</i>", ""]
     builder = InlineKeyboardBuilder()
     if _DB_POOL is None:
         lines.append("⚠️ PostgreSQL пока не подключён.")
@@ -3118,9 +3126,9 @@ async def cb_journal(callback: CallbackQuery):
                       ON a.signal_id = s.id AND a.user_id = $1
                     LEFT JOIN signal_user_notes n
                       ON n.signal_id = s.id AND n.user_id = $1
-                    WHERE s.source = 'live'
+                    WHERE s.source = 'live' AND {filter_sql}
                     ORDER BY s.created_at DESC LIMIT 12
-                """, int(callback.from_user.id) if callback.from_user else 0)
+                """.format(filter_sql=filter_sql), int(callback.from_user.id) if callback.from_user else 0)
             if not rows:
                 lines.append("Записей пока нет. Новые live-сигналы появятся здесь автоматически.")
             for row in rows:
@@ -3155,6 +3163,14 @@ async def cb_journal(callback: CallbackQuery):
         except Exception:
             logging.exception("Could not render live journal")
             lines.append("❌ Не удалось загрузить журнал из PostgreSQL.")
+    builder.row(
+        InlineKeyboardButton(text="Все", callback_data="journal:all"),
+        InlineKeyboardButton(text="Открытые", callback_data="journal:open"),
+    )
+    builder.row(
+        InlineKeyboardButton(text="Закрытые", callback_data="journal:closed"),
+        InlineKeyboardButton(text="Пропущенные", callback_data="journal:skipped"),
+    )
     builder.row(
         InlineKeyboardButton(text="🌐 Рынок", callback_data="market"),
         InlineKeyboardButton(text="🎯 Сигналы", callback_data="signals"),
