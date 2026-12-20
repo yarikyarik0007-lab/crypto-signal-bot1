@@ -164,7 +164,7 @@ def format_journal_outcome(
         except (TypeError, ValueError, OverflowError):
             continue
         if math.isfinite(number):
-            parts.append(f" · {label} {number:+.2f}R")
+            parts.append(f" · {label}: {number:+.2f}R")
     if pnl_usd is not None and pnl_pct is not None:
         try:
             usd, pct = float(pnl_usd), float(pnl_pct)
