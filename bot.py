@@ -1589,52 +1589,11 @@ def render_main_menu(states: dict) -> str:
 
 
 def render_coin_card(state: dict) -> str:
-    coin = state["coin"]
-    status = state["status"]
-    lines = [f"🪙 <b>{coin}</b> · {STATUS_EMOJI[status]}", DATA_NOTE, ""]
-
-    if not state.get("ok"):
-        lines.append("⏳ Не удалось получить данные с BingX, попробуйте «Обновить».")
-        return "\n".join(lines)
-
-    change = state["change_24h"]
-    change_str = f"{change:+.2f}%" if change is not None else "н/д"
-    lines += [
-        f"💰 ${state['price']:,.2f}".replace(",", " "),
-        f"📊 24ч: {change_str}",
-        f"📈 Тренд: {state['trend']}",
-        "",
-        "Подробный технический анализ — кнопка «Детали».",
-        "",
-        "Торговый сигнал появится только при выполнении условий стратегии.",
-    ]
-    return "\n".join(lines)
+    return render_coin_overview(state)
 
 
 def render_details(state: dict) -> str:
-    coin = state["coin"]
-    if not state.get("ok"):
-        return f"📋 <b>Детали · {coin}</b>\n{DATA_NOTE}\n\nДанные недоступны, попробуйте «Обновить»."
-
-    rsi = state["rsi"]
-    rsi_str = f"{rsi}" if rsi is not None else "недостаточно данных"
-    atr_str = (
-        f"${state['atr']:.2f} ({state['atr_pct']}% от цены)"
-        if state.get("atr") and state.get("atr_pct") is not None
-        else "недостаточно данных"    )
-    return "\n".join([
-        f"📋 <b>Детали · {coin}</b>",
-        DATA_NOTE,
-        "",
-        "📊 <b>Технический анализ</b>",
-        f"RSI (14): {rsi_str}",
-        f"MACD: {state['macd_desc']}",
-        f"EMA: {state['ema_desc']}",
-        f"Объём: {state['volume_desc']}",
-        f"ATR (14): {atr_str}",
-        "",
-        "Таймфрейм: 4 часа · свечи с BingX Futures",
-    ])
+    return render_technical_details(state)
 
 
 def render_legend() -> str:
@@ -2100,7 +2059,7 @@ def more_keyboard() -> InlineKeyboardMarkup:
 def coin_card_keyboard(coin: str) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="📋 Технические детали", callback_data=f"details:{coin}"),
+        InlineKeyboardButton(text="📐 Тех. анализ", callback_data=f"details:{coin}"),
         InlineKeyboardButton(text="🧪 Исторический тест", callback_data=f"backtest:{coin}"),
     )
     builder.row(InlineKeyboardButton(
@@ -2108,7 +2067,7 @@ def coin_card_keyboard(coin: str) -> InlineKeyboardMarkup:
     ))
     builder.row(
         InlineKeyboardButton(text="🔄 Обновить", callback_data=f"coin:{coin}"),
-        InlineKeyboardButton(text="⬅️ К монетам", callback_data="back"),
+        InlineKeyboardButton(text="🌐 Обзор рынка", callback_data="market"),
     )
     return builder.as_markup()
 
