@@ -3344,7 +3344,8 @@ async def render_personal_analytics(user_id: int, days: int | None = 30) -> str:
         win_rate = wins / decided * 100 if decided else None
         gross_profit = float(totals["gross_profit"] or 0)
         gross_loss = float(totals["gross_loss"] or 0)
-        profit_factor = gross_profit / abs(gross_loss) if gross_loss < 0 else None
+        profit_factor = gross_profit / abs(gross_loss) if gross_loss < 0 else (float("inf") if gross_profit > 0 else None)
+        profit_factor_text = "∞*" if math.isinf(profit_factor or 0) else (f"{profit_factor:.2f}" if profit_factor is not None else "—")
         fmt = lambda value: f"{float(value):+.2f}" if value is not None else "—"
         lines = [
             "📊 <b>МОЯ АНАЛИТИКА</b>",
@@ -3355,7 +3356,7 @@ async def render_personal_analytics(user_id: int, days: int | None = 30) -> str:
             f"Победы / убытки: <b>{wins} / {losses}</b>",
             f"Win rate: <b>{win_rate:.1f}%</b>" if win_rate is not None else "Win rate: —",
             f"Чистый PnL: <b>{fmt(totals['net_pnl'])} USDT</b>",
-            f"Profit Factor: <b>{profit_factor:.2f}</b>" if profit_factor is not None else "Profit Factor: —",
+            f"Profit Factor: <b>{profit_factor_text}</b>" + (" (нет убыточных сделок)" if profit_factor_text == "∞*" else ""),
             f"Средний результат: <b>{fmt(totals['avg_r'])}R</b> · {fmt(totals['avg_pct'])}%",
             "",
             "<b>По монетам</b>",
