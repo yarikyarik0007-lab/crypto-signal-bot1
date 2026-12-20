@@ -943,7 +943,7 @@ async def notify_channel(sig: dict) -> bool:
                     await bot.send_photo(
                         chat_id=SIGNAL_CHANNEL_ID,
                         photo=BufferedInputFile(chart_bytes, filename=f"{coin.lower()}_signal.png"),
-                        caption=f"📊 {coin}/USDT · 15м · {direction}\\nАвторский график по закрытым свечам BingX; не скриншот TradingView.",
+                        caption=f"📊 {coin}/USDT · 15м · {direction}\nАвторский график по закрытым свечам BingX; не скриншот TradingView.",
                     )
                 except Exception:
                     # Chart failure must not block a valid signal from reaching the channel.
