@@ -104,3 +104,20 @@ def test_signal_message_explains_indicators_and_score_components():
     assert "Объём / средний" in message and "1.7×" in message
     assert "ИЗ ЧЕГО СЛОЖИЛСЯ SCORE" in message
     assert "Тренд 1ч" in message and "25 б." in message
+
+
+
+def test_signal_card_can_show_market_label_and_entry_expiry():
+    message = format_signal_message({
+        "coin": "BTC",
+        "direction": "LONG",
+        "entry_price": 100,
+        "sl_price": 98,
+        "tp_price": 104,
+        "market_label": "BingX Perpetual",
+        "timeframe": "15м · тренд 1ч",
+        "entry_status": "Первая полная свеча 15м; не догонять цену",
+    })
+    assert "Рынок: <b>BingX Perpetual</b>" in message
+    assert "15м · тренд 1ч" in message
+    assert "не догонять цену" in message
