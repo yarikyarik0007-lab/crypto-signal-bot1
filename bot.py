@@ -2512,7 +2512,7 @@ async def cb_coins(callback: CallbackQuery):
 @router.callback_query(F.data == "signals")
 async def cb_signals(callback: CallbackQuery):
     await callback.answer()
-    lines = ["🎯 <b>СИГНАЛЫ</b>", "<i>Только сохранённые live-сетапы стратегии</i>", ""]
+    lines = ["🎯 <b>СИГНАЛЫ</b>", "<i>До 3 последних активных сетапов · подробный разбор</i>", ""]
     builder = InlineKeyboardBuilder()
     if _DB_POOL is None:
         lines.append("⚠️ PostgreSQL пока не подключён.")
@@ -2524,7 +2524,7 @@ async def cb_signals(callback: CallbackQuery):
                            score, regime, entry_reason, created_at
                     FROM signals
                     WHERE source = 'live' AND status = 'ACTIVE'
-                    ORDER BY created_at DESC LIMIT 10
+                    ORDER BY created_at DESC LIMIT 3
                 """)
             if not rows:
                 lines.append("Сейчас активных сетапов нет.")
