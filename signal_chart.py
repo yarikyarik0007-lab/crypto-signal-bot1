@@ -13,7 +13,7 @@ from risk_manager import calculate_reward_targets
 
 
 WIDTH, HEIGHT = 1200, 720
-LEFT, RIGHT, TOP, BOTTOM = 72, 1080, 72, 610
+LEFT, RIGHT, TOP, BOTTOM = 72, 1080, 72, 500
 
 
 def render_signal_chart(
@@ -95,6 +95,35 @@ def render_signal_chart(
         vh = int((volume / max_volume) * (volume_bottom - volume_top))
         draw.rectangle((x - body_width // 2, volume_bottom - vh,
                         x + body_width // 2, volume_bottom), fill=color)
+
+    # Wilder RSI(14) sub-panel, aligned to the same candle slots.
+    rsi_top, rsi_bottom = 525, 600
+    for level in (30, 50, 70):
+        y = int(rsi_bottom - level / 100 * (rsi_bottom - rsi_top))
+        draw.line((LEFT, y, RIGHT, y), fill="#263642", width=1)
+        draw.text((RIGHT + 10, y - 5), str(level), fill="#9eacb8", font=small)
+    draw.text((LEFT, 505), "RSI 14", fill="#9eacb8", font=small)
+    closes = [c[3] for c in clean]
+    rsi_values: list[float | None] = [None] * len(closes)
+    if len(closes) > 14:
+        changes = [closes[index] - closes[index - 1] for index in range(1, len(closes))]
+        avg_gain = sum(max(value, 0.0) for value in changes[:14]) / 14
+        avg_loss = sum(max(-value, 0.0) for value in changes[:14]) / 14
+        rsi_values[14] = 100.0 if avg_loss == 0 else 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
+        for index in range(14, len(changes)):
+            change = changes[index]
+            avg_gain = (avg_gain * 13 + max(change, 0.0)) / 14
+            avg_loss = (avg_loss * 13 + max(-change, 0.0)) / 14
+            rsi_values[index + 1] = 100.0 if avg_loss == 0 else 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
+    previous = None
+    for index, value in enumerate(rsi_values):
+        if value is None:
+            continue
+        x = int(LEFT + (index + 0.5) * slot)
+        y = int(rsi_bottom - value / 100 * (rsi_bottom - rsi_top))
+        if previous is not None:
+            draw.line((previous[0], previous[1], x, y), fill="#ab8cff", width=2)
+        previous = (x, y)
 
     draw.text((LEFT, 628), "VOLUME", fill="#9eacb8", font=small)
     draw.text((LEFT, 695), f"Bars shown: {len(clean)}  |  Levels: 1R / 2R / 3R",
