@@ -2639,7 +2639,7 @@ async def cb_signal_decision(callback: CallbackQuery):
                 VALUES ($1, $2, $3)
                 ON CONFLICT (signal_id, user_id)
                 DO UPDATE SET decision = EXCLUDED.decision,
-                    actual_entry_price = NULL, last_monitor_alert = NULL,
+                    actual_entry_price = NULL, market_at_entry = NULL, last_monitor_alert = NULL,
                     last_monitor_alert_at = NULL, capital_at_entry = NULL, actual_quantity = NULL,
                     entry_fee_usd = NULL, exit_fee_usd = NULL, funding_fee_usd = NULL,
                     exit_price = NULL, realized_r = NULL, realized_pnl_usd = NULL,
@@ -2977,16 +2977,18 @@ async def handle_signal_journal_reply(message: Message):
                     return
             async with conn.transaction():
                 if kind == "ENTRY":
-                    capital_at_entry = await conn.fetchval(
-                        "SELECT capital FROM user_risk_settings WHERE user_id = $1",
+                    entry_settings = await conn.fetchrow(
+                        "SELECT capital, market FROM user_risk_settings WHERE user_id = $1",
                         int(message.from_user.id),
                     )
+                    capital_at_entry = entry_settings["capital"] if entry_settings else None
+                    market_at_entry = entry_settings["market"] if entry_settings else None
                     await conn.execute("""
                         UPDATE signal_user_actions
                         SET decision = 'ENTERED', actual_entry_price = $1,
-                            capital_at_entry = $2, updated_at = NOW()
-                        WHERE signal_id = $3 AND user_id = $4
-                    """, price, capital_at_entry, signal_id, int(message.from_user.id))
+                            capital_at_entry = $2, market_at_entry = $3, updated_at = NOW()
+                        WHERE signal_id = $4 AND user_id = $5
+                    """, price, capital_at_entry, market_at_entry, signal_id, int(message.from_user.id))
                 elif kind == "NOTE":
                     await conn.execute("""
                         INSERT INTO signal_user_notes (signal_id, user_id, note)
@@ -3638,6 +3640,7 @@ async def ensure_personal_tables(conn) -> None:
             decision TEXT NOT NULL CHECK (decision IN ('ENTERED', 'SKIPPED')),
             note TEXT,
             actual_entry_price DOUBLE PRECISION,
+            market_at_entry TEXT CHECK (market_at_entry IN ('spot', 'perpetual')),
             last_monitor_alert TEXT,
             last_monitor_alert_at TIMESTAMPTZ,
             capital_at_entry DOUBLE PRECISION,
@@ -3663,6 +3666,9 @@ async def ensure_personal_tables(conn) -> None:
     """)
     await conn.execute("""
         ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS market_at_entry TEXT
     """)
     await conn.execute("""
         ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS last_monitor_alert TEXT
@@ -3781,14 +3787,15 @@ async def monitor_user_trades() -> None:
     async with _DB_POOL.acquire() as conn:
         rows = await conn.fetch("""
             SELECT a.signal_id, a.user_id, a.actual_entry_price, a.last_monitor_alert,
-                   s.coin, s.direction, s.stop_loss, s.take_profit, r.market
+                   s.coin, s.direction, s.stop_loss, s.take_profit,
+                   COALESCE(a.market_at_entry, r.market) AS market
             FROM signal_user_actions a
             JOIN signals s ON s.id = a.signal_id
-            JOIN user_risk_settings r ON r.user_id = a.user_id
+            LEFT JOIN user_risk_settings r ON r.user_id = a.user_id
             WHERE a.decision = 'ENTERED'
               AND a.actual_entry_price IS NOT NULL
               AND a.closed_at IS NULL
-              AND r.market IN ('spot', 'perpetual')
+              AND COALESCE(a.market_at_entry, r.market) IN ('spot', 'perpetual')
             ORDER BY a.updated_at DESC
             LIMIT 200
         """)
