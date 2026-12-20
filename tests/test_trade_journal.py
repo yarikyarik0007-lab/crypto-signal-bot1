@@ -76,3 +76,20 @@ def test_live_trade_price_state_short_stop_target_and_warnings():
 def test_live_trade_price_state_rejects_invalid_geometry():
     with pytest.raises(ValueError):
         classify_trade_price_state("LONG", 100, 101, 110, 105)
+
+
+
+def test_journal_outcome_separates_strategy_from_personal_trade():
+    from trade_journal import format_journal_outcome
+
+    rendered = format_journal_outcome(1.5, -0.5, -12.25, -1.2)
+    assert "стратегия +1.50R" in rendered
+    assert "твой результат: -0.50R" in rendered
+    assert "PnL -12.25 USDT (-1.20%)" in rendered
+
+
+def test_journal_outcome_omits_missing_and_non_finite_values():
+    from trade_journal import format_journal_outcome
+
+    rendered = format_journal_outcome(float("nan"), None, None, None)
+    assert rendered == ""
