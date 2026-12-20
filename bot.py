@@ -2521,7 +2521,7 @@ async def cb_signals(callback: CallbackQuery):
             async with _DB_POOL.acquire() as conn:
                 rows = await conn.fetch("""
                     SELECT id, coin, direction, entry_price, stop_loss, take_profit,
-                           score, regime, created_at
+                           score, regime, entry_reason, created_at
                     FROM signals
                     WHERE source = 'live' AND status = 'ACTIVE'
                     ORDER BY created_at DESC LIMIT 10
@@ -2542,14 +2542,22 @@ async def cb_signals(callback: CallbackQuery):
                         target_text = f"Ориентиры 1R/2R/3R: <code>{t1:,.6g}</code> · <code>{t2:,.6g}</code> · <code>{t3:,.6g}</code>"
                     except ValueError:
                         pass
+                signal_text = format_signal_message({
+                    "coin": coin,
+                    "direction": direction,
+                    "entry_price": float(row["entry_price"]),
+                    "sl_price": float(row["stop_loss"]),
+                    "tp_price": float(row["take_profit"]),
+                    "score": row["score"],
+                    "regime": row["regime"] or "UNKNOWN",
+                    "reason": row["entry_reason"] or "Причина сетапа не сохранена в записи.",
+                    "timeframe": "15м · тренд 1ч",
+                    "market_label": "BingX Perpetual",
+                    "entry_status": "Окно входа — первая полная свеча 15м. Если цена ушла от уровня, пропусти сигнал.",
+                })
                 lines += [
-                    f"{emoji} <b>{coin} · {direction}</b>",
-                    f"Вход: <code>{float(row['entry_price']):,.6g}</code>  ·  "
-                    f"Стоп: <code>{float(row['stop_loss']):,.6g}</code>",
+                    signal_text,
                     target_text,
-                    f"TP стратегии: <code>{float(row['take_profit']):,.6g}</code>  ·  "
-                    f"Score: {row['score'] if row['score'] is not None else 'н/д'}",
-                    f"Режим: {html.escape(str(row['regime'] or 'н/д'))}",
                     "",
                 ]
                 signal_id = int(row["id"])
