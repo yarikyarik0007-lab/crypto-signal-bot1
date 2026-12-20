@@ -2694,6 +2694,10 @@ async def handle_signal_journal_reply(message: Message):
                         ON CONFLICT (signal_id, user_id)
                         DO UPDATE SET note = EXCLUDED.note, updated_at = NOW()
                     """, signal_id, int(message.from_user.id), note)
+                    await conn.execute("""
+                        UPDATE signal_user_actions SET note = $1, updated_at = NOW()
+                        WHERE signal_id = $2 AND user_id = $3
+                    """, note, signal_id, int(message.from_user.id))
                 elif kind == "EXIT":
                     trade = await conn.fetchrow("""
                         SELECT a.actual_entry_price, s.direction, s.stop_loss
@@ -2712,7 +2716,10 @@ async def handle_signal_journal_reply(message: Message):
                     DELETE FROM signal_user_prompts WHERE prompt_message_id = $1 AND user_id = $2
                 """, message.reply_to_message.message_id, int(message.from_user.id))
         if kind == "ENTRY":
-            await message.reply(f"Вход сохранён: <b>{price:,.8g}</b>. Закрыть сделку можно из журнала.")
+            close_markup = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="🏁 Закрыть сделку", callback_data=f"signal_close:{signal_id}")
+            ]])
+            await message.reply(f"Вход сохранён: <b>{price:,.8g}</b>.", reply_markup=close_markup)
         elif kind == "NOTE":
             await message.reply("Заметка сохранена в журнале.")
         else:
