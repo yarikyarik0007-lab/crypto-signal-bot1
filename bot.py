@@ -2581,8 +2581,10 @@ async def cb_signal_decision(callback: CallbackQuery):
                 VALUES ($1, $2, $3)
                 ON CONFLICT (signal_id, user_id)
                 DO UPDATE SET decision = EXCLUDED.decision,
-                    actual_entry_price = NULL, exit_price = NULL, realized_r = NULL,
-                    closed_at = NULL, updated_at = NOW()
+                    actual_entry_price = NULL, actual_quantity = NULL,
+                    entry_fee_usd = NULL, exit_fee_usd = NULL, funding_fee_usd = NULL,
+                    exit_price = NULL, realized_r = NULL, realized_pnl_usd = NULL,
+                    realized_pnl_pct = NULL, closed_at = NULL, updated_at = NOW()
             """, signal_id, int(callback.from_user.id), decision)
             if decision == "ENTERED":
                 prompt = await callback.message.answer(
