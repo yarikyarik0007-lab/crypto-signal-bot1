@@ -251,7 +251,7 @@ async def test_personal_risk_and_journal_schema_is_idempotent_and_user_scoped(pg
         )
         await conn.execute(
             "INSERT INTO signal_user_prompts (prompt_message_id, user_id, signal_id, kind) "
-            "VALUES (555, 101, $1, 'ENTRY'), (555, 202, $1, 'NOTE')",
+            "VALUES (555, 101, $1, 'ENTRY'), (555, 202, $1, 'COSTS')",
             signal_id,
         )
         await conn.execute(
