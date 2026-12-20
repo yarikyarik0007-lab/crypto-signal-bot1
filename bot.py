@@ -2581,7 +2581,7 @@ async def cb_signal_decision(callback: CallbackQuery):
                 VALUES ($1, $2, $3)
                 ON CONFLICT (signal_id, user_id)
                 DO UPDATE SET decision = EXCLUDED.decision,
-                    actual_entry_price = NULL, actual_quantity = NULL,
+                    actual_entry_price = NULL, capital_at_entry = NULL, actual_quantity = NULL,
                     entry_fee_usd = NULL, exit_fee_usd = NULL, funding_fee_usd = NULL,
                     exit_price = NULL, realized_r = NULL, realized_pnl_usd = NULL,
                     realized_pnl_pct = NULL, closed_at = NULL, updated_at = NOW()
@@ -2731,7 +2731,7 @@ async def _recalculate_user_realized_pnl(conn, signal_id: int, user_id: int):
     row = await conn.fetchrow("""
         SELECT a.actual_entry_price, a.exit_price, a.actual_quantity,
                a.entry_fee_usd, a.exit_fee_usd, a.funding_fee_usd,
-               s.direction, r.capital
+               s.direction, COALESCE(a.capital_at_entry, r.capital) AS capital
         FROM signal_user_actions a
         JOIN signals s ON s.id = a.signal_id
         LEFT JOIN user_risk_settings r ON r.user_id = a.user_id
@@ -2893,11 +2893,16 @@ async def handle_signal_journal_reply(message: Message):
                     return
             async with conn.transaction():
                 if kind == "ENTRY":
+                    capital_at_entry = await conn.fetchval(
+                        "SELECT capital FROM user_risk_settings WHERE user_id = $1",
+                        int(message.from_user.id),
+                    )
                     await conn.execute("""
                         UPDATE signal_user_actions
-                        SET decision = 'ENTERED', actual_entry_price = $1, updated_at = NOW()
-                        WHERE signal_id = $2 AND user_id = $3
-                    """, price, signal_id, int(message.from_user.id))
+                        SET decision = 'ENTERED', actual_entry_price = $1,
+                            capital_at_entry = $2, updated_at = NOW()
+                        WHERE signal_id = $3 AND user_id = $4
+                    """, price, capital_at_entry, signal_id, int(message.from_user.id))
                 elif kind == "NOTE":
                     await conn.execute("""
                         INSERT INTO signal_user_notes (signal_id, user_id, note)
@@ -3399,6 +3404,7 @@ async def ensure_personal_tables(conn) -> None:
             decision TEXT NOT NULL CHECK (decision IN ('ENTERED', 'SKIPPED')),
             note TEXT,
             actual_entry_price DOUBLE PRECISION,
+            capital_at_entry DOUBLE PRECISION,
             actual_quantity DOUBLE PRECISION,
             entry_fee_usd DOUBLE PRECISION,
             exit_fee_usd DOUBLE PRECISION,
@@ -3421,6 +3427,9 @@ async def ensure_personal_tables(conn) -> None:
     """)
     await conn.execute("""
         ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS capital_at_entry DOUBLE PRECISION
     """)
     await conn.execute("""
         ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS actual_quantity DOUBLE PRECISION
