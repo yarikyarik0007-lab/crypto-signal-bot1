@@ -44,8 +44,14 @@ def calculate_position_plan(
     """
     direction = str(direction).upper()
     market = str(market).lower()
+    try:
+        capital, risk_pct, entry, stop, leverage = (
+            float(capital), float(risk_pct), float(entry), float(stop), float(leverage)
+        )
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("All numeric inputs must be valid numbers") from exc
     values = (capital, risk_pct, entry, stop, leverage)
-    if not all(isfinite(float(v)) for v in values):
+    if not all(isfinite(v) for v in values):
         raise ValueError("All numeric inputs must be finite")
     if direction not in {"LONG", "SHORT"}:
         raise ValueError("direction must be LONG or SHORT")
