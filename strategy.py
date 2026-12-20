@@ -1,6 +1,8 @@
 """Скальп 15м (лонг и шорт), тренд 1ч. Запуск: python strategy.py"""
 import asyncio, datetime, logging, time
 
+from news_filter import fetch_coin_news
+
 M15, H1 = 900_000, 3_600_000
 FEE = 0.0012         # комиссия вход + выход 0.1% и проскальзывание 0.02%
 DAY_STOP_R = -3.0
@@ -262,6 +264,19 @@ def apply(g):
                 logging.info("Scalp diagnostic: coin=%s candle=%s result=%s details=%s",
                              coin, last_open, "SIGNAL_FOUND" if sig else "FILTERED", diagnostics)
                 if sig:
+                    news_context = await fetch_coin_news(g.get("_SESSION"), coin)
+                    if news_context.get("block_signal"):
+                        cache.update({
+                            "status": "WAIT",
+                            "news_risk": True,
+                            "news_headlines": news_context.get("headlines", []),
+                        })
+                        logging.warning(
+                            "Signal blocked by fresh high-impact news: coin=%s headlines=%s",
+                            coin, [item.get("title") for item in news_context.get("headlines", [])],
+                        )
+                        continue
+                    sig["news_context"] = news_context
                     sig["coin"] = coin
                     sig["score"] = score_data["score"]
                     sig["score_items"] = score_data.get("items", [])
