@@ -3156,7 +3156,7 @@ async def cb_journal(callback: CallbackQuery):
         InlineKeyboardButton(text="📈 Аналитика", callback_data="analytics"),
         InlineKeyboardButton(text="🏠 Терминал", callback_data="back"),
     )
-    await callback.message.edit_text("\\n".join(lines), reply_markup=builder.as_markup())
+    await callback.message.edit_text("\n".join(lines), reply_markup=builder.as_markup())
 
 
 def _format_price(value):
