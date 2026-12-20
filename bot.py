@@ -13,11 +13,12 @@ from aiogram import Bot, Dispatcher, Router, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, ForceReply
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiohttp import web
 from signal_format import format_signal_message
 from tradingview import tradingview_chart_url
+from trade_journal import calculate_realized_r, parse_positive_price
 from terminal_ui import (render_terminal_home, terminal_home_keyboard, render_market,
                           market_keyboard, section_keyboard, render_risk_page, render_settings_page)
 
@@ -2537,6 +2538,7 @@ async def cb_signals(callback: CallbackQuery):
                     InlineKeyboardButton(text="✅ Я вошёл", callback_data=f"signal_enter:{signal_id}"),
                     InlineKeyboardButton(text="⏭ Пропустить", callback_data=f"signal_skip:{signal_id}"),
                 )
+                builder.row(InlineKeyboardButton(text="📝 Заметка", callback_data=f"signal_note:{signal_id}"))
                 builder.row(InlineKeyboardButton(
                     text=f"📈 {coin} · TradingView",
                     url=tradingview_chart_url(coin),
@@ -2553,20 +2555,15 @@ async def cb_signals(callback: CallbackQuery):
 
 @router.callback_query(F.data.startswith("signal_enter:") | F.data.startswith("signal_skip:"))
 async def cb_signal_decision(callback: CallbackQuery):
-    """Фиксирует личное решение пользователя, не закрывая общий сигнал."""
     if _DB_POOL is None or callback.from_user is None:
         await callback.answer("Журнал сейчас недоступен.", show_alert=True)
         return
-
     try:
         action, raw_id = callback.data.split(":", 1)
         signal_id = int(raw_id)
         decision = "ENTERED" if action == "signal_enter" else "SKIPPED"
         async with _DB_POOL.acquire() as conn:
-            exists = await conn.fetchval(
-                "SELECT 1 FROM signals WHERE id = $1 AND source = 'live'",
-                signal_id,
-            )
+            exists = await conn.fetchval("SELECT 1 FROM signals WHERE id = $1 AND source = 'live'", signal_id)
             if not exists:
                 await callback.answer("Сигнал не найден.", show_alert=True)
                 return
@@ -2574,16 +2571,156 @@ async def cb_signal_decision(callback: CallbackQuery):
                 INSERT INTO signal_user_actions (signal_id, user_id, decision)
                 VALUES ($1, $2, $3)
                 ON CONFLICT (signal_id, user_id)
-                DO UPDATE SET decision = EXCLUDED.decision,
-                              updated_at = NOW()
+                DO UPDATE SET decision = EXCLUDED.decision, updated_at = NOW()
             """, signal_id, int(callback.from_user.id), decision)
-        message = "Решение «вошёл» сохранено в твоём журнале." if decision == "ENTERED" else "Сигнал отмечен как пропущенный."
-        await callback.answer(message, show_alert=True)
+            if decision == "ENTERED":
+                prompt = await callback.message.answer(
+                    f"Введи фактическую цену входа для сигнала #{signal_id}. Например: 67250.5",
+                    reply_markup=ForceReply(selective=True, input_field_placeholder="Цена входа"),
+                )
+                await conn.execute("""
+                    INSERT INTO signal_user_prompts (prompt_message_id, user_id, signal_id, kind)
+                    VALUES ($1, $2, $3, 'ENTRY')
+                    ON CONFLICT (prompt_message_id) DO NOTHING
+                """, prompt.message_id, int(callback.from_user.id), signal_id)
+        await callback.answer("Сигнал пропущен." if decision == "SKIPPED" else "Жду фактическую цену входа.", show_alert=decision == "SKIPPED")
     except (ValueError, TypeError):
         await callback.answer("Некорректный идентификатор сигнала.", show_alert=True)
     except Exception:
         logging.exception("Could not save personal signal decision")
         await callback.answer("Не удалось сохранить решение.", show_alert=True)
+
+
+@router.callback_query(F.data.startswith("signal_note:"))
+async def cb_signal_note(callback: CallbackQuery):
+    if _DB_POOL is None or callback.from_user is None:
+        await callback.answer("Журнал сейчас недоступен.", show_alert=True)
+        return
+    try:
+        signal_id = int(callback.data.split(":", 1)[1])
+        async with _DB_POOL.acquire() as conn:
+            exists = await conn.fetchval("SELECT 1 FROM signals WHERE id = $1 AND source = 'live'", signal_id)
+            if not exists:
+                await callback.answer("Сигнал не найден.", show_alert=True)
+                return
+            prompt = await callback.message.answer(
+                f"Напиши заметку к сигналу #{signal_id} (до 1000 символов).",
+                reply_markup=ForceReply(selective=True, input_field_placeholder="Моя заметка"),
+            )
+            await conn.execute("""
+                INSERT INTO signal_user_prompts (prompt_message_id, user_id, signal_id, kind)
+                VALUES ($1, $2, $3, 'NOTE')
+                ON CONFLICT (prompt_message_id) DO NOTHING
+            """, prompt.message_id, int(callback.from_user.id), signal_id)
+        await callback.answer("Жду заметку.")
+    except (ValueError, TypeError):
+        await callback.answer("Некорректный идентификатор сигнала.", show_alert=True)
+    except Exception:
+        logging.exception("Could not create signal note prompt")
+        await callback.answer("Не удалось запросить заметку.", show_alert=True)
+
+
+@router.callback_query(F.data.startswith("signal_close:"))
+async def cb_signal_close(callback: CallbackQuery):
+    if _DB_POOL is None or callback.from_user is None:
+        await callback.answer("Журнал сейчас недоступен.", show_alert=True)
+        return
+    try:
+        signal_id = int(callback.data.split(":", 1)[1])
+        async with _DB_POOL.acquire() as conn:
+            action = await conn.fetchrow("""
+                SELECT decision, actual_entry_price, closed_at
+                FROM signal_user_actions WHERE signal_id = $1 AND user_id = $2
+            """, signal_id, int(callback.from_user.id))
+            if not action or action["decision"] != "ENTERED" or action["actual_entry_price"] is None:
+                await callback.answer("Сначала зафиксируй фактический вход.", show_alert=True)
+                return
+            if action["closed_at"] is not None:
+                await callback.answer("Сделка уже закрыта.", show_alert=True)
+                return
+            prompt = await callback.message.answer(
+                f"Введи фактическую цену выхода для сделки #{signal_id}.",
+                reply_markup=ForceReply(selective=True, input_field_placeholder="Цена выхода"),
+            )
+            await conn.execute("""
+                INSERT INTO signal_user_prompts (prompt_message_id, user_id, signal_id, kind)
+                VALUES ($1, $2, $3, 'EXIT')
+                ON CONFLICT (prompt_message_id) DO NOTHING
+            """, prompt.message_id, int(callback.from_user.id), signal_id)
+        await callback.answer("Жду цену выхода.")
+    except (ValueError, TypeError):
+        await callback.answer("Некорректный идентификатор сигнала.", show_alert=True)
+    except Exception:
+        logging.exception("Could not create exit prompt")
+        await callback.answer("Не удалось запросить цену выхода.", show_alert=True)
+
+
+@router.message(F.reply_to_message)
+async def handle_signal_journal_reply(message: Message):
+    if _DB_POOL is None or message.from_user is None or message.reply_to_message is None:
+        return
+    try:
+        async with _DB_POOL.acquire() as conn:
+            prompt = await conn.fetchrow("""
+                SELECT signal_id, kind FROM signal_user_prompts
+                WHERE prompt_message_id = $1 AND user_id = $2
+            """, message.reply_to_message.message_id, int(message.from_user.id))
+            if not prompt:
+                return
+            signal_id, kind = int(prompt["signal_id"]), str(prompt["kind"])
+            price = None
+            note = None
+            if kind in ("ENTRY", "EXIT"):
+                price = parse_positive_price(message.text or "")
+                if price is None:
+                    await message.reply("Не распознал цену. Введи положительное число, например 67250.5.")
+                    return
+            else:
+                note = (message.text or "").strip()
+                if not note or len(note) > 1000:
+                    await message.reply("Заметка должна содержать от 1 до 1000 символов.")
+                    return
+            async with conn.transaction():
+                if kind == "ENTRY":
+                    await conn.execute("""
+                        UPDATE signal_user_actions
+                        SET decision = 'ENTERED', actual_entry_price = $1, updated_at = NOW()
+                        WHERE signal_id = $2 AND user_id = $3
+                    """, price, signal_id, int(message.from_user.id))
+                elif kind == "NOTE":
+                    await conn.execute("""
+                        INSERT INTO signal_user_notes (signal_id, user_id, note)
+                        VALUES ($1, $2, $3)
+                        ON CONFLICT (signal_id, user_id)
+                        DO UPDATE SET note = EXCLUDED.note, updated_at = NOW()
+                    """, signal_id, int(message.from_user.id), note)
+                elif kind == "EXIT":
+                    trade = await conn.fetchrow("""
+                        SELECT a.actual_entry_price, s.direction, s.stop_loss
+                        FROM signal_user_actions a JOIN signals s ON s.id = a.signal_id
+                        WHERE a.signal_id = $1 AND a.user_id = $2 FOR UPDATE
+                    """, signal_id, int(message.from_user.id))
+                    realized_r = calculate_realized_r(
+                        trade["direction"], trade["actual_entry_price"], price, trade["stop_loss"]
+                    )
+                    await conn.execute("""
+                        UPDATE signal_user_actions
+                        SET exit_price = $1, realized_r = $2, closed_at = NOW(), updated_at = NOW()
+                        WHERE signal_id = $3 AND user_id = $4
+                    """, price, realized_r, signal_id, int(message.from_user.id))
+                await conn.execute("""
+                    DELETE FROM signal_user_prompts WHERE prompt_message_id = $1 AND user_id = $2
+                """, message.reply_to_message.message_id, int(message.from_user.id))
+        if kind == "ENTRY":
+            await message.reply(f"Вход сохранён: <b>{price:,.8g}</b>. Закрыть сделку можно из журнала.")
+        elif kind == "NOTE":
+            await message.reply("Заметка сохранена в журнале.")
+        else:
+            result_text = f"{realized_r:+.2f}R" if realized_r is not None else "R не рассчитан: проверь стоп сигнала"
+            await message.reply(f"Сделка закрыта по цене <b>{price:,.8g}</b>. Результат: <b>{result_text}</b> (без комиссий и funding).")
+    except Exception:
+        logging.exception("Could not process signal journal reply")
+        await message.reply("Не удалось сохранить запись. Проверь журнал или попробуй ещё раз.")
 
 
 @router.callback_query(F.data == "risk")
@@ -2928,6 +3065,33 @@ async def init_database() -> None:
             await conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_signal_user_actions_user
                 ON signal_user_actions (user_id, updated_at DESC)
+            """)
+            await conn.execute("""
+                ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS exit_price DOUBLE PRECISION
+            """)
+            await conn.execute("""
+                ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS realized_r DOUBLE PRECISION
+            """)
+            await conn.execute("""
+                ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ
+            """)
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS signal_user_notes (
+                    signal_id BIGINT NOT NULL REFERENCES signals(id) ON DELETE CASCADE,
+                    user_id BIGINT NOT NULL,
+                    note TEXT NOT NULL,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (signal_id, user_id)
+                )
+            """)
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS signal_user_prompts (
+                    prompt_message_id BIGINT PRIMARY KEY,
+                    user_id BIGINT NOT NULL,
+                    signal_id BIGINT NOT NULL REFERENCES signals(id) ON DELETE CASCADE,
+                    kind TEXT NOT NULL CHECK (kind IN ('ENTRY', 'NOTE', 'EXIT')),
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
             """)
             await conn.execute("""
                 ALTER TABLE signals
