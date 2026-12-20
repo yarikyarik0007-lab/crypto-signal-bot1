@@ -2509,38 +2509,47 @@ async def cb_coins(callback: CallbackQuery):
     await callback.answer()
 
 
-@router.callback_query(F.data == "signals")
+@router.callback_query(F.data.startswith("signals"))
 async def cb_signals(callback: CallbackQuery):
     await callback.answer()
-    lines = ["🎯 <b>СИГНАЛЫ</b>", "<i>До 3 последних активных сетапов · подробный разбор</i>", ""]
+    try:
+        offset = max(0, int(callback.data.split(":", 1)[1])) if ":" in callback.data else 0
+    except (TypeError, ValueError):
+        offset = 0
+    page_size = 2
+    total_count = 0
+    lines = ["🎯 <b>СИГНАЛЫ</b>", "<i>Подробные карточки · по 2 сетапа на странице</i>", ""]
     builder = InlineKeyboardBuilder()
     if _DB_POOL is None:
         lines.append("⚠️ PostgreSQL пока не подключён.")
     else:
         try:
             async with _DB_POOL.acquire() as conn:
+                total_count = int(await conn.fetchval("""
+                    SELECT COUNT(*) FROM signals
+                    WHERE source = 'live' AND status = 'ACTIVE'
+                """) or 0)
                 rows = await conn.fetch("""
                     SELECT s.id, s.coin, s.direction, s.entry_price, s.stop_loss, s.take_profit,
                            s.score, s.regime, s.entry_reason, s.created_at,
                            signal_payload.payload AS analysis_payload
                     FROM signals s
                     LEFT JOIN LATERAL (
-                        SELECT payload
+                        SELECT payload - 'chart_candles' AS analysis_payload
                         FROM outbox
                         WHERE signal_id = s.id AND kind = 'telegram_channel'
                         ORDER BY id DESC
                         LIMIT 1
                     ) AS signal_payload ON TRUE
                     WHERE s.source = 'live' AND s.status = 'ACTIVE'
-                    ORDER BY s.created_at DESC LIMIT 3
-                """)
+                    ORDER BY s.created_at DESC LIMIT $1 OFFSET $2
+                """, page_size, offset)
             if not rows:
                 lines.append("Сейчас активных сетапов нет.")
                 lines.append("Бот продолжает сканировать рынок и отправит прошедшие фильтры сигналы в канал.")
             for row in rows:
                 coin = str(row["coin"]).upper()
                 direction = str(row["direction"]).upper()
-                emoji = "🟢" if direction == "LONG" else "🔴"
                 target_text = "Ориентиры TP1/TP2/TP3: н/д"
                 if row["entry_price"] is not None and row["stop_loss"] is not None:
                     try:
@@ -2596,8 +2605,20 @@ async def cb_signals(callback: CallbackQuery):
         except Exception:
             logging.exception("Could not render active signals")
             lines.append("❌ Не удалось загрузить сигналы из PostgreSQL.")
+    if total_count > page_size:
+        navigation = []
+        if offset > 0:
+            navigation.append(InlineKeyboardButton(
+                text="⬅️ Предыдущие", callback_data=f"signals:{max(0, offset - page_size)}"
+            ))
+        if offset + page_size < total_count:
+            navigation.append(InlineKeyboardButton(
+                text="Следующие ➡️", callback_data=f"signals:{offset + page_size}"
+            ))
+        if navigation:
+            builder.row(*navigation)
     builder.row(
-        InlineKeyboardButton(text="🔄 Обновить", callback_data="signals"),
+        InlineKeyboardButton(text="🔄 Обновить", callback_data=f"signals:{offset}"),
         InlineKeyboardButton(text="🏠 Терминал", callback_data="back"),
     )
     await callback.message.edit_text("\n".join(lines), reply_markup=builder.as_markup())
