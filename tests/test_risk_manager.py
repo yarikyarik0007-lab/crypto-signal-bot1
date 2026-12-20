@@ -53,3 +53,21 @@ def test_leverage_does_not_increase_risk_based_quantity():
 def test_invalid_position_inputs_are_rejected(kwargs):
     with pytest.raises(ValueError):
         calculate_position_plan(**kwargs)
+
+
+
+def test_numeric_strings_are_normalized():
+    plan = calculate_position_plan(
+        direction="long", market="spot", capital="1000",
+        risk_pct="1", entry="10", stop="9",
+    )
+    assert plan.risk_amount == pytest.approx(10)
+    assert plan.quantity == pytest.approx(10)
+
+
+def test_non_finite_inputs_are_rejected():
+    with pytest.raises(ValueError):
+        calculate_position_plan(
+            direction="LONG", market="spot", capital=1000,
+            risk_pct=float("nan"), entry=10, stop=9,
+        )
