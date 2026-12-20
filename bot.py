@@ -3836,10 +3836,10 @@ async def monitor_user_trades() -> None:
         }
         title, detail = labels[state]
         message_text = (
-            f"{title} · <b>{html.escape(coin)} {html.escape(str(row['direction']))}</b>\\n"
-            f"Сделка из журнала #{int(row['signal_id'])} · {market.upper()}\\n"
-            f"Текущая цена BingX: <code>{current_price:.8g}</code>\\n"
-            f"{detail}\\n"
+            f"{title} · <b>{html.escape(coin)} {html.escape(str(row['direction']))}</b>\n"
+            f"Сделка из журнала #{int(row['signal_id'])} · {market.upper()}\n"
+            f"Текущая цена BingX: <code>{current_price:.8g}</code>\n"
+            f"{detail}\n"
             "Бот не закрывает позицию и не подтверждает исполнение ордера. Проверь биржу и внеси фактическую цену выхода в журнал."
         )
         try:
