@@ -103,6 +103,49 @@ def format_signal_message(sig: dict) -> str:
     if confirmations:
         lines.extend(["", "🧩 <b>ПОДТВЕРЖДЕНИЯ</b>", *confirmations])
 
+    indicators = sig.get("indicators")
+    if isinstance(indicators, dict):
+        metric_labels = (
+            ("rsi", "RSI 15м", ""),
+            ("macd_hist", "MACD hist", ""),
+            ("volume_ratio", "Объём / средний", "×"),
+            ("retest_level", "Уровень ретеста", ""),
+            ("poc", "POC профиля объёма", ""),
+            ("atr_pct", "ATR 15м", "%"),
+            ("ema20_h1", "EMA20 1ч", ""),
+            ("ema50_h1", "EMA50 1ч", ""),
+        )
+        metric_lines = []
+        for key, label, suffix in metric_labels:
+            value = indicators.get(key)
+            if value is None:
+                continue
+            try:
+                number = float(value)
+                if math.isfinite(number):
+                    metric_lines.append(f"• {label}: <code>{number:.6g}{suffix}</code>")
+            except (TypeError, ValueError, OverflowError):
+                continue
+        if metric_lines:
+            lines.extend(["", "📐 <b>ЗНАЧЕНИЯ ИНДИКАТОРОВ</b>", *metric_lines])
+
+    score_items = sig.get("score_items")
+    if isinstance(score_items, list):
+        score_lines = []
+        for item in score_items:
+            if not isinstance(item, dict):
+                continue
+            title = html.escape(str(item.get("title", item.get("key", "Фактор"))))
+            detail = html.escape(str(item.get("detail", "нет данных")))
+            try:
+                points = int(item.get("points", 0))
+            except (TypeError, ValueError, OverflowError):
+                points = 0
+            mark = "✅" if item.get("passed") else "▫️"
+            score_lines.append(f"{mark} {title}: {points} б. · {detail}")
+        if score_lines:
+            lines.extend(["", "🧮 <b>ИЗ ЧЕГО СЛОЖИЛСЯ SCORE</b>", *score_lines])
+
     entry_status = sig.get("entry_status")
     if entry_status:
         lines.extend(["", "🎯 <b>УСЛОВИЕ ВХОДА</b>", html.escape(str(entry_status))])
