@@ -69,6 +69,9 @@ def format_signal_message(sig: dict) -> str:
         lines.append("⏱ " + " · ".join(
             html.escape(str(x)) for x in (timeframe, signal_time) if x
         ))
+    market_label = sig.get("market_label")
+    if market_label:
+        lines.append("🏦 Рынок: <b>" + html.escape(str(market_label)) + "</b>")
 
     regime = str(sig.get("regime", ""))
     regime_label = {
