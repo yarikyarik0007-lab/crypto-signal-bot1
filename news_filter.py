@@ -104,6 +104,14 @@ def parse_rss_feed(xml_text: str, source: str, now: datetime | None = None) -> l
     return output
 
 
+def _has_severe_term(text: str) -> bool:
+    for term in SEVERE_TERMS:
+        pattern = r"(?<![a-z0-9])" + r"\\s+".join(re.escape(part) for part in term.split()) + r"(?![a-z0-9])"
+        if re.search(pattern, text):
+            return True
+    return False
+
+
 def match_coin_news(articles: list[dict], coin: str, now: datetime | None = None) -> dict:
     """Match coin-specific headlines; only severe, fresh headlines raise a risk flag."""
     now = now or datetime.now(timezone.utc)
@@ -124,7 +132,7 @@ def match_coin_news(articles: list[dict], coin: str, now: datetime | None = None
         published = _parse_date(article.get("published_at"))
         if published is None or now - published > MAX_AGE or published > now + timedelta(minutes=5):
             continue
-        severe = any(term in text for term in SEVERE_TERMS)
+        severe = _has_severe_term(text)
         matched.append({**article, "severity": "HIGH" if severe else "INFO"})
     matched.sort(key=lambda item: item["published_at"], reverse=True)
     return {
