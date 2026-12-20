@@ -370,10 +370,17 @@ def apply(g):
 
     async def market_loop():
         refreshed = checked = last_heartbeat = 0
+        last_user_trade_monitor = 0
         while True:
             try:
                 await ensure_score_schema()
                 await check_live_signals()
+                if time.time() - last_user_trade_monitor >= 60:
+                    last_user_trade_monitor = time.time()
+                    try:
+                        await g["monitor_user_trades"]()
+                    except Exception:
+                        logging.exception("Manual user trade monitor failed")
                 if time.time() - refreshed > 300:
                     refreshed = time.time()
                     await g["refresh_all_market_data"]()
