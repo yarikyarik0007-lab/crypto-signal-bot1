@@ -50,6 +50,7 @@ async def pg_env():
                     strategy_version TEXT,
                     source TEXT NOT NULL DEFAULT 'live',
                     regime TEXT,
+                    score SMALLINT,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                     closed_at TIMESTAMPTZ
                 )
