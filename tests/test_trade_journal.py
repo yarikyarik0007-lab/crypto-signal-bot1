@@ -1,3 +1,5 @@
+import pytest
+
 from trade_journal import calculate_realized_r, parse_positive_price, calculate_realized_pnl
 
 
