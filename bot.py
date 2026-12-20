@@ -3222,10 +3222,133 @@ def _format_price(value):
         return "—"
 
 
-@router.callback_query(F.data == "analytics")
+async def render_personal_analytics(user_id: int, days: int | None = 30) -> str:
+    """Summarise only the calling user's manually recorded live trades."""
+    if _DB_POOL is None:
+        return "📊 <b>Моя аналитика</b>\\n\\n❌ PostgreSQL не подключён."
+    period = "За всё время" if days is None else f"За последние {days} дней"
+    try:
+        async with _DB_POOL.acquire() as conn:
+            totals = await conn.fetchrow("""
+                SELECT
+                    COUNT(*) FILTER (WHERE a.decision = 'ENTERED' AND a.closed_at IS NOT NULL) AS closed_count,
+                    COUNT(*) FILTER (WHERE a.decision = 'ENTERED' AND a.closed_at IS NOT NULL
+                                     AND a.realized_pnl_usd IS NOT NULL) AS measured_count,
+                    COUNT(*) FILTER (WHERE a.decision = 'ENTERED' AND a.actual_entry_price IS NOT NULL
+                                     AND a.closed_at IS NULL) AS open_count,
+                    COUNT(*) FILTER (WHERE a.decision = 'SKIPPED') AS skipped_count,
+                    COUNT(*) FILTER (WHERE a.realized_pnl_usd > 0) AS wins,
+                    COUNT(*) FILTER (WHERE a.realized_pnl_usd < 0) AS losses,
+                    COALESCE(SUM(a.realized_pnl_usd), 0) AS net_pnl,
+                    COALESCE(SUM(a.realized_pnl_usd) FILTER (WHERE a.realized_pnl_usd > 0), 0) AS gross_profit,
+                    COALESCE(SUM(a.realized_pnl_usd) FILTER (WHERE a.realized_pnl_usd < 0), 0) AS gross_loss,
+                    AVG(a.realized_r) FILTER (WHERE a.realized_r IS NOT NULL) AS avg_r,
+                    AVG(a.realized_pnl_pct) FILTER (WHERE a.realized_pnl_pct IS NOT NULL) AS avg_pct
+                FROM signal_user_actions a
+                JOIN signals s ON s.id = a.signal_id
+                WHERE a.user_id = $1 AND s.source = 'live'
+                  AND ($2::int IS NULL OR COALESCE(a.closed_at, a.updated_at) >= NOW() - ($2 * INTERVAL '1 day'))
+            """, user_id, days)
+            by_coin = await conn.fetch("""
+                SELECT s.coin,
+                       COUNT(*) FILTER (WHERE a.realized_pnl_usd IS NOT NULL) AS measured,
+                       COALESCE(SUM(a.realized_pnl_usd), 0) AS net_pnl,
+                       COUNT(*) FILTER (WHERE a.realized_pnl_usd > 0) AS wins
+                FROM signal_user_actions a
+                JOIN signals s ON s.id = a.signal_id
+                WHERE a.user_id = $1 AND s.source = 'live'
+                  AND a.closed_at IS NOT NULL AND a.realized_pnl_usd IS NOT NULL
+                  AND ($2::int IS NULL OR a.closed_at >= NOW() - ($2 * INTERVAL '1 day'))
+                GROUP BY s.coin
+                ORDER BY net_pnl DESC
+                LIMIT 5
+            """, user_id, days)
+            by_direction = await conn.fetch("""
+                SELECT s.direction, COUNT(*) AS trades,
+                       COALESCE(SUM(a.realized_pnl_usd), 0) AS net_pnl,
+                       COUNT(*) FILTER (WHERE a.realized_pnl_usd > 0) AS wins
+                FROM signal_user_actions a
+                JOIN signals s ON s.id = a.signal_id
+                WHERE a.user_id = $1 AND s.source = 'live'
+                  AND a.closed_at IS NOT NULL AND a.realized_pnl_usd IS NOT NULL
+                  AND ($2::int IS NULL OR a.closed_at >= NOW() - ($2 * INTERVAL '1 day'))
+                GROUP BY s.direction
+                ORDER BY s.direction
+            """, user_id, days)
+        closed = int(totals["closed_count"] or 0)
+        measured = int(totals["measured_count"] or 0)
+        wins, losses = int(totals["wins"] or 0), int(totals["losses"] or 0)
+        decided = wins + losses
+        win_rate = wins / decided * 100 if decided else None
+        gross_profit = float(totals["gross_profit"] or 0)
+        gross_loss = float(totals["gross_loss"] or 0)
+        profit_factor = gross_profit / abs(gross_loss) if gross_loss < 0 else None
+        fmt = lambda value: f"{float(value):+.2f}" if value is not None else "—"
+        lines = [
+            "📊 <b>МОЯ АНАЛИТИКА</b>",
+            f"<i>{period} · только твои записи</i>",
+            "",
+            f"Закрыто сделок: <b>{closed}</b> · с полным PnL: <b>{measured}</b>",
+            f"Открыто в журнале: <b>{int(totals['open_count'] or 0)}</b> · пропущено: <b>{int(totals['skipped_count'] or 0)}</b>",
+            f"Победы / убытки: <b>{wins} / {losses}</b>",
+            f"Win rate: <b>{win_rate:.1f}%</b>" if win_rate is not None else "Win rate: —",
+            f"Чистый PnL: <b>{fmt(totals['net_pnl'])} USDT</b>",
+            f"Profit Factor: <b>{profit_factor:.2f}</b>" if profit_factor is not None else "Profit Factor: —",
+            f"Средний результат: <b>{fmt(totals['avg_r'])}R</b> · {fmt(totals['avg_pct'])}%",
+            "",
+            "<b>По монетам</b>",
+        ]
+        if by_coin:
+            lines.extend(
+                f"• {html.escape(str(row['coin']))}: {int(row['measured'])} сделок · {fmt(row['net_pnl'])} USDT"
+                for row in by_coin
+            )
+        else:
+            lines.append("Пока нет закрытых сделок с рассчитанным PnL.")
+        lines.extend(["", "<b>По направлению</b>"])
+        if by_direction:
+            lines.extend(
+                f"• {row['direction']}: {int(row['trades'])} сделок · {fmt(row['net_pnl'])} USDT · побед {int(row['wins'])}"
+                for row in by_direction
+            )
+        else:
+            lines.append("Недостаточно данных.")
+        if closed > measured:
+            lines.extend(["", f"⚠️ {closed - measured} закрытых сделок без полного PnL не входят в Win rate и Profit Factor."])
+        lines.extend(["", "Статистика основана на данных, которые ты сам внёс в журнал; пропущенные комиссии и незаполненные сделки искажают результат."])
+        return "\\n".join(lines)[:3900]
+    except Exception:
+        logging.exception("render_personal_analytics failed")
+        return "📊 <b>Моя аналитика</b>\\n\\n❌ Не удалось прочитать личную статистику."
+
+
+@router.callback_query(F.data.startswith("analytics"))
 async def cb_analytics(callback: CallbackQuery):
+    user_id = int(callback.from_user.id) if callback.from_user else 0
+    days = None
+    if ":" in callback.data:
+        key = callback.data.split(":", 1)[1]
+        days = {"7": 7, "30": 30, "all": None, "strategy": -1}.get(key, 30)
+    if days == -1:
+        await callback.answer()
+        await callback.message.edit_text(await render_stats(), reply_markup=section_keyboard())
+        return
     await callback.answer()
-    await callback.message.edit_text(await render_stats(), reply_markup=section_keyboard())
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(text="7 дней", callback_data="analytics:7"),
+        InlineKeyboardButton(text="30 дней", callback_data="analytics:30"),
+        InlineKeyboardButton(text="Всё время", callback_data="analytics:all"),
+    )
+    builder.row(
+        InlineKeyboardButton(text="📊 Статистика стратегии", callback_data="analytics:strategy"),
+        InlineKeyboardButton(text="📒 Журнал", callback_data="journal"),
+    )
+    builder.row(InlineKeyboardButton(text="🏠 Терминал", callback_data="back"))
+    await callback.message.edit_text(
+        await render_personal_analytics(user_id, days),
+        reply_markup=builder.as_markup(),
+    )
 
 
 @router.callback_query(F.data == "settings")
