@@ -17,6 +17,7 @@ from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKe
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiohttp import web
 from signal_format import format_signal_message
+from tradingview import tradingview_chart_url
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
@@ -927,7 +928,16 @@ async def notify_channel(sig: dict) -> bool:
                 "score": sig.get("score"),
                 "reason": sig.get("reason", regime),
             })
-            await bot.send_message(chat_id=SIGNAL_CHANNEL_ID, text=text)
+            await bot.send_message(
+                chat_id=SIGNAL_CHANNEL_ID,
+                text=text,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(
+                        text="📈 Открыть в TradingView",
+                        url=tradingview_chart_url(coin),
+                    )
+                ]]),
+            )
         finally:
             await bot.session.close()
         logging.info("Live signal published: coin=%s direction=%s", coin, direction)
@@ -2062,6 +2072,9 @@ def coin_card_keyboard(coin: str) -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="📋 Технические детали", callback_data=f"details:{coin}"),
         InlineKeyboardButton(text="🧪 Исторический тест", callback_data=f"backtest:{coin}"),
     )
+    builder.row(InlineKeyboardButton(
+        text="📈 Открыть в TradingView", url=tradingview_chart_url(coin)
+    ))
     builder.row(
         InlineKeyboardButton(text="🔄 Обновить", callback_data=f"coin:{coin}"),
         InlineKeyboardButton(text="⬅️ К монетам", callback_data="back"),
@@ -2072,6 +2085,9 @@ def coin_card_keyboard(coin: str) -> InlineKeyboardMarkup:
 def back_keyboard(coin: str | None = None) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     if coin:
+        builder.row(InlineKeyboardButton(
+            text="📈 Открыть в TradingView", url=tradingview_chart_url(coin)
+        ))
         builder.row(InlineKeyboardButton(text="⬅️ К монете", callback_data=f"coin:{coin}"))
     builder.row(InlineKeyboardButton(text="☰ Ещё", callback_data="more"))
     builder.row(InlineKeyboardButton(text="🏠 Главное меню", callback_data="back"))
