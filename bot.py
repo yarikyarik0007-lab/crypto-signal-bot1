@@ -2620,12 +2620,19 @@ async def cb_journal(callback: CallbackQuery):
                 result = f" · {float(row['result_r']):+.2f}R" if row["result_r"] is not None else ""
                 stamp = row["closed_at"] or row["created_at"]
                 date = stamp.strftime("%d.%m %H:%M UTC") if stamp else "время н/д"
+                decision = {
+                    "ENTERED": "✅ Ты отметил, что вошёл",
+                    "SKIPPED": "⏭ Ты пропустил этот сигнал",
+                }.get(row["user_decision"], "— Решение пока не отмечено")
                 lines.append(
                     f"{emoji} <b>{row['coin']} {direction}</b> · {html.escape(status)}{result}\n"
                     f"Вход {_format_price(row['entry_price'])} · SL {_format_price(row['stop_loss'])} · "
                     f"TP {_format_price(row['take_profit'])}\n"
+                    f"{decision}\n"
                     f"<i>{date}</i>"
                 )
+                if row["user_note"]:
+                    lines.append("Заметка: " + html.escape(str(row["user_note"])))
                 lines.append("")
         except Exception:
             logging.exception("Could not render live journal")
