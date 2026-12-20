@@ -106,6 +106,18 @@ def apply(g):
         return {"direction": "LONG" if d == 1 else "SHORT", "entry_price": price,
                 "sl_price": price - d * dist, "tp_price": price + d * dist * 2, "rr": 2.0,
                 "regime": "TREND_UP" if d == 1 else "TREND_DOWN",
+                "indicators": {
+                    "rsi": float(r),
+                    "macd_hist": float(m["hist"]),
+                    "macd_hist_change": float(m["hist"] - mp["hist"]),
+                    "volume_ratio": float(s["v"] / avg) if avg else None,
+                    "retest_level": float(level),
+                    "poc": float(poc),
+                    "atr": float(atr),
+                    "atr_pct": float(atr / price * 100) if price else None,
+                    "ema20_h1": float(f),
+                    "ema50_h1": float(sl_),
+                },
                 "reason": "15м отскок от уровня, объём, " + ", ".join(names)}
 
     def outcome(direction, entry, stop, take, c):
@@ -252,6 +264,7 @@ def apply(g):
                 if sig:
                     sig["coin"] = coin
                     sig["score"] = score_data["score"]
+                    sig["score_items"] = score_data.get("items", [])
                     # Attach only closed candles used by this signal so the outbox
                     # can render a self-contained chart without another market request.
                     sig["chart_candles"] = k[-80:]
