@@ -314,7 +314,9 @@ def apply(g):
             first = made // M15 * M15
             if made - first > 200_000:
                 first += M15
-            for c in await closed(row["coin"], 1000):
+            resolved = False
+            candles = await closed(row["coin"], 1000)
+            for c in candles:
                 if c["t"] < first:
                     continue
                 res = outcome(row["direction"], row["entry_price"], row["stop_loss"], row["take_profit"], c)
@@ -328,7 +330,23 @@ def apply(g):
                         res[0], res[1], when,
                         "STOP_LOSS" if res[0] == "LOSS" else "TAKE_PROFIT",
                         res[2], row["id"])
+                resolved = True
                 break
+
+            # This strategy is built around a 15m setup: after one full candle
+            # without a stop/target event, the original entry is no longer chased.
+            age_seconds = (datetime.datetime.now(datetime.timezone.utc) - row["created_at"]).total_seconds()
+            if not resolved and age_seconds >= 15 * 60:
+                async with pool.acquire() as conn:
+                    expired_id = await conn.fetchval("""UPDATE signals
+                        SET status = 'EXPIRED', closed_at = NOW(), exit_reason = 'ENTRY_WINDOW_EXPIRED'
+                        WHERE id = $1 AND status = 'ACTIVE'
+                        RETURNING id""", row["id"])
+                if expired_id:
+                    notifier = g.get("notify_signal_expired")
+                    if notifier:
+                        await notifier(dict(row))
+                    logging.info("Live signal expired after 15m entry window: id=%s coin=%s", row["id"], row["coin"])
 
     async def market_loop():
         refreshed = checked = last_heartbeat = 0
