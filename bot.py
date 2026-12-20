@@ -2869,13 +2869,18 @@ async def _render_user_risk(user_id: int) -> str:
         row = {"capital": None, "risk_pct": None, "max_daily_loss_pct": None, "market": None, "leverage": 1}
     fmt = lambda value, suffix="": (f"{float(value):,.4g}{suffix}" if value is not None else "не задано")
     market_label = {"spot": "Spot", "perpetual": "Perpetual"}.get(row["market"], "не выбран")
+    daily_amount = (
+        float(row["capital"]) * float(row["max_daily_loss_pct"]) / 100
+        if row["capital"] is not None and row["max_daily_loss_pct"] is not None else None
+    )
     return "\n".join([
         "🛡 <b>МОЙ РИСК</b>",
         "<i>Персональные настройки хранятся отдельно для твоего Telegram ID</i>",
         "",
         f"Капитал: <b>{fmt(row['capital'])}</b>",
         f"Риск на сделку: <b>{fmt(row['risk_pct'], '%')}</b>",
-        f"Дневной лимит убытка: <b>{fmt(row['max_daily_loss_pct'], '%')}</b>",
+        f"Дневной лимит убытка: <b>{fmt(row['max_daily_loss_pct'], '%')}</b>" +
+        (f" · {daily_amount:,.2f} USDT" if daily_amount is not None else ""),
         f"Рынок: <b>{market_label}</b>",
         f"Плечо для расчёта: <b>{fmt(row['leverage'], 'x')}</b>",
         "",
