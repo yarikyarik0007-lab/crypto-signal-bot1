@@ -1,0 +1,99 @@
+"""Pure helpers for recording manually managed trades."""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+
+def parse_positive_price(value: str) -> float | None:
+    """Parse a positive finite price; accepts decimal comma or dot."""
+    try:
+        normalized = str(value).strip().replace(" ", "").replace(",", ".")
+        price = float(normalized)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return price if math.isfinite(price) and price > 0 else None
+
+
+def calculate_realized_r(direction: str, entry: float, exit_price: float, stop: float) -> float | None:
+    """Calculate gross realized R using the original signal stop as 1R."""
+    try:
+        entry, exit_price, stop = float(entry), float(exit_price), float(stop)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not all(math.isfinite(x) and x > 0 for x in (entry, exit_price, stop)):
+        return None
+    direction = str(direction).upper()
+    if direction == "LONG":
+        risk = entry - stop
+        reward = exit_price - entry
+    elif direction == "SHORT":
+        risk = stop - entry
+        reward = entry - exit_price
+    else:
+        return None
+    if risk <= 0:
+        return None
+    return reward / risk
+
+
+
+@dataclass(frozen=True)
+class RealizedPnl:
+    gross_pnl_usd: float
+    entry_fee_usd: float
+    exit_fee_usd: float
+    funding_fee_usd: float
+    net_pnl_usd: float
+    pnl_pct_of_capital: float
+
+
+def calculate_realized_pnl(
+    direction: str,
+    entry: float,
+    exit_price: float,
+    quantity: float,
+    capital: float,
+    entry_fee_usd: float = 0.0,
+    exit_fee_usd: float = 0.0,
+    funding_fee_usd: float = 0.0,
+) -> RealizedPnl:
+    """Calculate net PnL for a linear USDT-quoted position.
+
+    Fees are non-negative costs; funding_fee_usd may be negative for a rebate.
+    Percentage is measured against account capital, not margin or notional.
+    """
+    direction = str(direction).upper()
+    try:
+        entry, exit_price, quantity, capital, entry_fee_usd, exit_fee_usd, funding_fee_usd = (
+            float(v) for v in (
+                entry, exit_price, quantity, capital,
+                entry_fee_usd, exit_fee_usd, funding_fee_usd,
+            )
+        )
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("PnL inputs must be valid numbers") from exc
+    values = (entry, exit_price, quantity, capital, entry_fee_usd, exit_fee_usd, funding_fee_usd)
+    if not all(math.isfinite(v) for v in values):
+        raise ValueError("PnL inputs must be finite")
+    if direction not in {"LONG", "SHORT"}:
+        raise ValueError("direction must be LONG or SHORT")
+    if min(entry, exit_price, quantity, capital) <= 0:
+        raise ValueError("Entry, exit, quantity and capital must be positive")
+    if entry_fee_usd < 0 or exit_fee_usd < 0:
+        raise ValueError("Trading fees cannot be negative")
+    gross = (exit_price - entry) * quantity
+    if direction == "SHORT":
+        gross = -gross
+    net = gross - entry_fee_usd - exit_fee_usd - funding_fee_usd
+    pnl_pct = net / capital * 100.0
+    if not all(math.isfinite(v) for v in (gross, net, pnl_pct)):
+        raise ValueError("Calculated PnL exceeds the supported numeric range")
+    return RealizedPnl(
+        gross_pnl_usd=gross,
+        entry_fee_usd=entry_fee_usd,
+        exit_fee_usd=exit_fee_usd,
+        funding_fee_usd=funding_fee_usd,
+        net_pnl_usd=net,
+        pnl_pct_of_capital=pnl_pct,
+    )
