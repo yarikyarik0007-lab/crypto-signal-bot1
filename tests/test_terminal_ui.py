@@ -28,7 +28,7 @@ def callbacks(markup):
 
 def test_home_dashboard_summarizes_market_states():
     text = render_terminal_home(sample_states())
-    assert "\\n" in text
+    assert "\n" in text
     assert "CRYPTO DESK" in text
     assert "Сетапы: <b>1</b>" in text
     assert "Внимание: <b>1</b>" in text
