@@ -18,7 +18,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiohttp import web
 from signal_format import format_signal_message
 from tradingview import tradingview_chart_url
-from trade_journal import calculate_realized_r, parse_positive_price, calculate_realized_pnl, classify_trade_price_state
+from trade_journal import calculate_realized_r, parse_positive_price, calculate_realized_pnl, classify_trade_price_state, format_journal_outcome
 from risk_manager import calculate_position_plan, calculate_reward_targets
 from signal_chart import render_signal_chart
 from terminal_ui import (render_terminal_home, terminal_home_keyboard, render_market,
@@ -3228,7 +3228,10 @@ async def cb_journal(callback: CallbackQuery):
                 direction = str(row["direction"]).upper()
                 emoji = "🟢" if direction == "LONG" else "🔴"
                 status = str(row["status"]).upper()
-                result = f" · стратегия {float(row['result_r']):+.2f}R" if row["result_r"] is not None else ""
+                result = format_journal_outcome(
+                    row["result_r"], row["user_realized_r"],
+                    row["realized_pnl_usd"], row["realized_pnl_pct"],
+                )
                 stamp = row["user_closed_at"] or row["created_at"]
                 date = stamp.strftime("%d.%m %H:%M UTC") if stamp else "время н/д"
                 decision = {
@@ -3241,8 +3244,7 @@ async def cb_journal(callback: CallbackQuery):
                     f"TP {_format_price(row['take_profit'])}\n"
                     f"Твой вход: {_format_price(row['actual_entry_price'])} · выход: {_format_price(row['user_exit_price'])}\n"
                     f"Количество: {_format_price(row['actual_quantity'])} · {decision}"
-                    + (f" · твой результат: {float(row['user_realized_r']):+.2f}R" if row["user_realized_r"] is not None else "")
-                    + (f" · PnL {float(row['realized_pnl_usd']):+.2f} USDT ({float(row['realized_pnl_pct']):+.2f}%)" if row["realized_pnl_usd"] is not None and row["realized_pnl_pct"] is not None else "")
+
                     + f"\n<i>{date}</i>"
                 )
                 if row["user_decision"] == "ENTERED" and row["actual_entry_price"] is not None:
