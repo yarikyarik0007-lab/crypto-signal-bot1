@@ -2725,6 +2725,80 @@ async def cb_signal_close(callback: CallbackQuery):
         await callback.answer("Не удалось запросить цену выхода.", show_alert=True)
 
 
+async def _recalculate_user_realized_pnl(conn, signal_id: int, user_id: int):
+    row = await conn.fetchrow("""
+        SELECT a.actual_entry_price, a.exit_price, a.actual_quantity,
+               a.entry_fee_usd, a.exit_fee_usd, a.funding_fee_usd,
+               s.direction, r.capital
+        FROM signal_user_actions a
+        JOIN signals s ON s.id = a.signal_id
+        LEFT JOIN user_risk_settings r ON r.user_id = a.user_id
+        WHERE a.signal_id = $1 AND a.user_id = $2
+    """, signal_id, user_id)
+    if not row or any(row[k] is None for k in (
+        "actual_entry_price", "exit_price", "actual_quantity", "capital"
+    )):
+        return None
+    result = calculate_realized_pnl(
+        row["direction"],
+        row["actual_entry_price"],
+        row["exit_price"],
+        row["actual_quantity"],
+        row["capital"],
+        row["entry_fee_usd"] or 0,
+        row["exit_fee_usd"] or 0,
+        row["funding_fee_usd"] or 0,
+    )
+    await conn.execute("""
+        UPDATE signal_user_actions
+        SET realized_pnl_usd = $1, realized_pnl_pct = $2, updated_at = NOW()
+        WHERE signal_id = $3 AND user_id = $4
+    """, result.net_pnl_usd, result.pnl_pct_of_capital, signal_id, user_id)
+    return result
+
+
+@router.callback_query(F.data.startswith("signal_quantity:") | F.data.startswith("signal_costs:"))
+async def cb_signal_trade_details(callback: CallbackQuery):
+    if _DB_POOL is None or callback.from_user is None:
+        await callback.answer("Журнал недоступен.", show_alert=True)
+        return
+    try:
+        action, raw_id = callback.data.split(":", 1)
+        signal_id = int(raw_id)
+        kind = "QUANTITY" if action == "signal_quantity" else "COSTS"
+        async with _DB_POOL.acquire() as conn:
+            action_row = await conn.fetchrow("""
+                SELECT decision, actual_entry_price
+                FROM signal_user_actions WHERE signal_id = $1 AND user_id = $2
+            """, signal_id, int(callback.from_user.id))
+            if not action_row or action_row["decision"] != "ENTERED" or action_row["actual_entry_price"] is None:
+                await callback.answer("Сначала зафиксируй фактический вход.", show_alert=True)
+                return
+            prompt_text = (
+                "Введи фактическое количество монет (например, 0.025)."
+                if kind == "QUANTITY"
+                else "Введи три значения через пробел: комиссия входа, комиссия выхода, funding в USDT. Пример: 0.12 0.13 -0.02. Комиссии — неотрицательные, funding может быть отрицательным."
+            )
+            prompt = await callback.message.answer(
+                prompt_text,
+                reply_markup=ForceReply(
+                    selective=True,
+                    input_field_placeholder="Количество" if kind == "QUANTITY" else "0.12 0.13 -0.02",
+                ),
+            )
+            await conn.execute("""
+                INSERT INTO signal_user_prompts (prompt_message_id, user_id, signal_id, kind)
+                VALUES ($1, $2, $3, $4)
+                ON CONFLICT (prompt_message_id, user_id) DO NOTHING
+            """, prompt.message_id, int(callback.from_user.id), signal_id, kind)
+        await callback.answer("Жду данные.")
+    except (ValueError, TypeError):
+        await callback.answer("Некорректный идентификатор.", show_alert=True)
+    except Exception:
+        logging.exception("Could not request trade quantity/costs")
+        await callback.answer("Не удалось запросить данные сделки.", show_alert=True)
+
+
 @router.message(F.reply_to_message)
 async def handle_signal_journal_reply(message: Message):
     if _DB_POOL is None or message.from_user is None or message.reply_to_message is None:
@@ -2783,11 +2857,32 @@ async def handle_signal_journal_reply(message: Message):
                 return
             signal_id, kind = int(prompt["signal_id"]), str(prompt["kind"])
             price = None
+            quantity = None
+            costs = None
             note = None
             if kind in ("ENTRY", "EXIT"):
                 price = parse_positive_price(message.text or "")
                 if price is None:
                     await message.reply("Не распознал цену. Введи положительное число, например 67250.5.")
+                    return
+            elif kind == "QUANTITY":
+                quantity = parse_positive_price(message.text or "")
+                if quantity is None:
+                    await message.reply("Количество должно быть положительным числом, например 0.025.")
+                    return
+            elif kind == "COSTS":
+                try:
+                    parts = (message.text or "").replace(",", ".").split()
+                    if len(parts) != 3:
+                        raise ValueError
+                    costs = tuple(float(part) for part in parts)
+                    if not all(math.isfinite(value) for value in costs):
+                        raise ValueError
+                    if costs[0] < 0 or costs[1] < 0:
+                        await message.reply("Комиссии входа и выхода не могут быть отрицательными. Funding может быть отрицательным.")
+                        return
+                except (TypeError, ValueError, OverflowError):
+                    await message.reply("Нужно три числа: комиссия входа, комиссия выхода, funding. Пример: 0.12 0.13 -0.02.")
                     return
             else:
                 note = (message.text or "").strip()
@@ -2812,6 +2907,21 @@ async def handle_signal_journal_reply(message: Message):
                         UPDATE signal_user_actions SET note = $1, updated_at = NOW()
                         WHERE signal_id = $2 AND user_id = $3
                     """, note, signal_id, int(message.from_user.id))
+                elif kind == "QUANTITY":
+                    await conn.execute("""
+                        UPDATE signal_user_actions
+                        SET actual_quantity = $1, updated_at = NOW()
+                        WHERE signal_id = $2 AND user_id = $3
+                    """, quantity, signal_id, int(message.from_user.id))
+                    pnl_result = await _recalculate_user_realized_pnl(conn, signal_id, int(message.from_user.id))
+                elif kind == "COSTS":
+                    await conn.execute("""
+                        UPDATE signal_user_actions
+                        SET entry_fee_usd = $1, exit_fee_usd = $2,
+                            funding_fee_usd = $3, updated_at = NOW()
+                        WHERE signal_id = $4 AND user_id = $5
+                    """, *costs, signal_id, int(message.from_user.id))
+                    pnl_result = await _recalculate_user_realized_pnl(conn, signal_id, int(message.from_user.id))
                 elif kind == "EXIT":
                     trade = await conn.fetchrow("""
                         SELECT a.actual_entry_price, s.direction, s.stop_loss
@@ -2824,21 +2934,40 @@ async def handle_signal_journal_reply(message: Message):
                     await conn.execute("""
                         UPDATE signal_user_actions
                         SET exit_price = $1, realized_r = $2, closed_at = NOW(), updated_at = NOW()
-                        WHERE signal_id = $3 AND user_id = $4
+                        WHERE signal_id = $3 AND user_id = $4 AND closed_at IS NULL
                     """, price, realized_r, signal_id, int(message.from_user.id))
+                    pnl_result = await _recalculate_user_realized_pnl(conn, signal_id, int(message.from_user.id))
                 await conn.execute("""
                     DELETE FROM signal_user_prompts WHERE prompt_message_id = $1 AND user_id = $2
                 """, message.reply_to_message.message_id, int(message.from_user.id))
         if kind == "ENTRY":
-            close_markup = InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="🏁 Закрыть сделку", callback_data=f"signal_close:{signal_id}")
-            ]])
-            await message.reply(f"Вход сохранён: <b>{price:,.8g}</b>.", reply_markup=close_markup)
+            entry_markup = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="📦 Указать количество", callback_data=f"signal_quantity:{signal_id}")],
+                [InlineKeyboardButton(text="💸 Комиссии и funding", callback_data=f"signal_costs:{signal_id}")],
+                [InlineKeyboardButton(text="🏁 Закрыть сделку", callback_data=f"signal_close:{signal_id}")],
+            ])
+            await message.reply(f"Вход сохранён: <b>{price:,.8g}</b>.", reply_markup=entry_markup)
         elif kind == "NOTE":
             await message.reply("Заметка сохранена в журнале.")
+        elif kind == "QUANTITY":
+            await message.reply("Фактическое количество сохранено." + (
+                f"\nЧистый результат: <b>{pnl_result.net_pnl_usd:+.2f} USDT ({pnl_result.pnl_pct_of_capital:+.2f}%)</b>."
+                if pnl_result else ""
+            ))
+        elif kind == "COSTS":
+            await message.reply("Комиссии и funding сохранены." + (
+                f"\nЧистый результат: <b>{pnl_result.net_pnl_usd:+.2f} USDT ({pnl_result.pnl_pct_of_capital:+.2f}%)</b>."
+                if pnl_result else "\nПосле закрытия и указания количества бот сможет рассчитать чистый PnL."
+            ))
         else:
             result_text = f"{realized_r:+.2f}R" if realized_r is not None else "R не рассчитан: проверь стоп сигнала"
-            await message.reply(f"Сделка закрыта по цене <b>{price:,.8g}</b>. Результат: <b>{result_text}</b> (без комиссий и funding).")
+            pnl_text = (
+                f"\nЧистый PnL: <b>{pnl_result.net_pnl_usd:+.2f} USDT ({pnl_result.pnl_pct_of_capital:+.2f}%)</b>."
+                if pnl_result else "\nДля расчёта PnL добавь фактическое количество и комиссии."
+            )
+            await message.reply(
+                f"Сделка закрыта по цене <b>{price:,.8g}</b>. Результат: <b>{result_text}</b>." + pnl_text
+            )
     except Exception:
         logging.exception("Could not process signal journal reply")
         await message.reply("Не удалось сохранить запись. Проверь журнал или попробуй ещё раз.")
