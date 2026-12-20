@@ -2510,7 +2510,7 @@ async def cb_signals(callback: CallbackQuery):
         try:
             async with _DB_POOL.acquire() as conn:
                 rows = await conn.fetch("""
-                    SELECT coin, direction, entry_price, stop_loss, take_profit,
+                    SELECT id, coin, direction, entry_price, stop_loss, take_profit,
                            score, regime, created_at
                     FROM signals
                     WHERE source = 'live' AND status = 'ACTIVE'
@@ -2532,6 +2532,11 @@ async def cb_signals(callback: CallbackQuery):
                     f"Режим: {html.escape(str(row['regime'] or 'н/д'))}",
                     "",
                 ]
+                signal_id = int(row["id"])
+                builder.row(
+                    InlineKeyboardButton(text="✅ Я вошёл", callback_data=f"signal_enter:{signal_id}"),
+                    InlineKeyboardButton(text="⏭ Пропустить", callback_data=f"signal_skip:{signal_id}"),
+                )
                 builder.row(InlineKeyboardButton(
                     text=f"📈 {coin} · TradingView",
                     url=tradingview_chart_url(coin),
@@ -2544,6 +2549,41 @@ async def cb_signals(callback: CallbackQuery):
         InlineKeyboardButton(text="🏠 Терминал", callback_data="back"),
     )
     await callback.message.edit_text("\n".join(lines), reply_markup=builder.as_markup())
+
+
+@router.callback_query(F.data.startswith("signal_enter:") | F.data.startswith("signal_skip:"))
+async def cb_signal_decision(callback: CallbackQuery):
+    """Фиксирует личное решение пользователя, не закрывая общий сигнал."""
+    if _DB_POOL is None or callback.from_user is None:
+        await callback.answer("Журнал сейчас недоступен.", show_alert=True)
+        return
+
+    try:
+        action, raw_id = callback.data.split(":", 1)
+        signal_id = int(raw_id)
+        decision = "ENTERED" if action == "signal_enter" else "SKIPPED"
+        async with _DB_POOL.acquire() as conn:
+            exists = await conn.fetchval(
+                "SELECT 1 FROM signals WHERE id = $1 AND source = 'live'",
+                signal_id,
+            )
+            if not exists:
+                await callback.answer("Сигнал не найден.", show_alert=True)
+                return
+            await conn.execute("""
+                INSERT INTO signal_user_actions (signal_id, user_id, decision)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (signal_id, user_id)
+                DO UPDATE SET decision = EXCLUDED.decision,
+                              updated_at = NOW()
+            """, signal_id, int(callback.from_user.id), decision)
+        message = "Решение «вошёл» сохранено в твоём журнале." if decision == "ENTERED" else "Сигнал отмечен как пропущенный."
+        await callback.answer(message, show_alert=True)
+    except (ValueError, TypeError):
+        await callback.answer("Некорректный идентификатор сигнала.", show_alert=True)
+    except Exception:
+        logging.exception("Could not save personal signal decision")
+        await callback.answer("Не удалось сохранить решение.", show_alert=True)
 
 
 @router.callback_query(F.data == "risk")
@@ -2562,12 +2602,15 @@ async def cb_journal(callback: CallbackQuery):
         try:
             async with _DB_POOL.acquire() as conn:
                 rows = await conn.fetch("""
-                    SELECT coin, direction, status, entry_price, stop_loss,
-                           take_profit, result_r, created_at, closed_at
-                    FROM signals
-                    WHERE source = 'live'
-                    ORDER BY created_at DESC LIMIT 12
-                """)
+                    SELECT s.coin, s.direction, s.status, s.entry_price, s.stop_loss,
+                           s.take_profit, s.result_r, s.created_at, s.closed_at,
+                           a.decision AS user_decision, a.note AS user_note
+                    FROM signals s
+                    LEFT JOIN signal_user_actions a
+                      ON a.signal_id = s.id AND a.user_id = $1
+                    WHERE s.source = 'live'
+                    ORDER BY s.created_at DESC LIMIT 12
+                """, int(callback.from_user.id) if callback.from_user else 0)
             if not rows:
                 lines.append("Записей пока нет. Новые live-сигналы появятся здесь автоматически.")
             for row in rows:
@@ -2862,6 +2905,22 @@ async def init_database() -> None:
             await conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_signals_status
                 ON signals (status)
+            """)
+            # Личные решения пользователя по сигналам не меняют общий статус сетапа.
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS signal_user_actions (
+                    signal_id BIGINT NOT NULL REFERENCES signals(id) ON DELETE CASCADE,
+                    user_id BIGINT NOT NULL,
+                    decision TEXT NOT NULL CHECK (decision IN ('ENTERED', 'SKIPPED')),
+                    note TEXT,
+                    actual_entry_price DOUBLE PRECISION,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (signal_id, user_id)
+                )
+            """)
+            await conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_signal_user_actions_user
+                ON signal_user_actions (user_id, updated_at DESC)
             """)
             await conn.execute("""
                 ALTER TABLE signals
