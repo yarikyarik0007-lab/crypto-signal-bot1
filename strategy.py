@@ -330,6 +330,15 @@ def apply(g):
                         res[0], res[1], when,
                         "STOP_LOSS" if res[0] == "LOSS" else "TAKE_PROFIT",
                         res[2], row["id"])
+                market_cache = g["_MARKET_CACHE"].get(str(row["coin"]).upper())
+                if market_cache is not None:
+                    market_cache.update({
+                        "status": "WATCH",
+                        "active_signal": False,
+                        "signal_entry": None,
+                        "signal_sl": None,
+                        "signal_tp": None,
+                    })
                 resolved = True
                 break
 
@@ -343,6 +352,15 @@ def apply(g):
                         WHERE id = $1 AND status = 'ACTIVE'
                         RETURNING id""", row["id"])
                 if expired_id:
+                    market_cache = g["_MARKET_CACHE"].get(str(row["coin"]).upper())
+                    if market_cache is not None:
+                        market_cache.update({
+                            "status": "WAIT",
+                            "active_signal": False,
+                            "signal_entry": None,
+                            "signal_sl": None,
+                            "signal_tp": None,
+                        })
                     notifier = g.get("notify_signal_expired")
                     if notifier:
                         await notifier(dict(row))
