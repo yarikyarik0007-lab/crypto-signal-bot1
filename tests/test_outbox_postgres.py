@@ -343,8 +343,8 @@ async def test_personal_trade_monitor_notifies_once_per_state_and_tracks_stop(pg
             "VALUES ('BTC', 'LONG', 100, 95, 110) RETURNING id"
         )
         await conn.execute(
-            "INSERT INTO user_risk_settings (user_id, capital, risk_pct, market) "
-            "VALUES (101, 1000, 1, 'spot')"
+            "INSERT INTO user_risk_settings (user_id, capital, risk_pct, market, monitor_enabled) "
+            "VALUES (101, 1000, 1, 'spot', TRUE)"
         )
         await conn.execute("""
             INSERT INTO signal_user_actions
