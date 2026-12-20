@@ -3792,14 +3792,17 @@ async def monitor_user_trades() -> None:
             ORDER BY a.updated_at DESC
             LIMIT 200
         """)
-    price_cache = {}
+    pairs = list(dict.fromkeys(
+        (str(row["coin"]).upper(), str(row["market"])) for row in rows
+    ))
+    pair_prices = await asyncio.gather(
+        *(fetch_current_market_price(coin, market) for coin, market in pairs)
+    )
+    price_cache = dict(zip(pairs, pair_prices))
     for row in rows:
         coin = str(row["coin"]).upper()
         market = str(row["market"])
-        cache_key = (coin, market)
-        if cache_key not in price_cache:
-            price_cache[cache_key] = await fetch_current_market_price(coin, market)
-        current_price = price_cache[cache_key]
+        current_price = price_cache.get((coin, market))
         if current_price is None:
             continue
         try:
