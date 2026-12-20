@@ -1,6 +1,7 @@
 import pytest
 
-from trade_journal import (calculate_realized_r, parse_positive_price, calculate_realized_pnl,\n                            classify_trade_price_state)
+from trade_journal import (calculate_realized_r, parse_positive_price, calculate_realized_pnl,
+                            classify_trade_price_state)
 
 
 def test_parse_positive_price_accepts_decimal_comma():
