@@ -2748,10 +2748,15 @@ async def cb_journal(callback: CallbackQuery):
                 rows = await conn.fetch("""
                     SELECT s.coin, s.direction, s.status, s.entry_price, s.stop_loss,
                            s.take_profit, s.result_r, s.created_at, s.closed_at,
-                           a.decision AS user_decision, a.note AS user_note
+                           a.decision AS user_decision, a.note AS action_note,
+                           a.actual_entry_price, a.exit_price AS user_exit_price,
+                           a.realized_r AS user_realized_r, a.closed_at AS user_closed_at,
+                           n.note AS user_note
                     FROM signals s
                     LEFT JOIN signal_user_actions a
                       ON a.signal_id = s.id AND a.user_id = $1
+                    LEFT JOIN signal_user_notes n
+                      ON n.signal_id = s.id AND n.user_id = $1
                     WHERE s.source = 'live'
                     ORDER BY s.created_at DESC LIMIT 12
                 """, int(callback.from_user.id) if callback.from_user else 0)
@@ -2770,10 +2775,12 @@ async def cb_journal(callback: CallbackQuery):
                 }.get(row["user_decision"], "— Решение пока не отмечено")
                 lines.append(
                     f"{emoji} <b>{row['coin']} {direction}</b> · {html.escape(status)}{result}\n"
-                    f"Вход {_format_price(row['entry_price'])} · SL {_format_price(row['stop_loss'])} · "
+                    f"Сигнал: {_format_price(row['entry_price'])} · SL {_format_price(row['stop_loss'])} · "
                     f"TP {_format_price(row['take_profit'])}\n"
-                    f"{decision}\n"
-                    f"<i>{date}</i>"
+                    f"Твой вход: {_format_price(row['actual_entry_price'])} · выход: {_format_price(row['user_exit_price'])}\n"
+                    f"{decision}"
+                    + (f" · {float(row['user_realized_r']):+.2f}R" if row["user_realized_r"] is not None else "")
+                    + f"\n<i>{date}</i>"
                 )
                 if row["user_note"]:
                     lines.append("Заметка: " + html.escape(str(row["user_note"])))
