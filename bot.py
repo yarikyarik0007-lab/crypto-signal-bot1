@@ -13,13 +13,13 @@ from aiogram import Bot, Dispatcher, Router, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, ForceReply
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, ForceReply, BufferedInputFile
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiohttp import web
 from signal_format import format_signal_message
 from tradingview import tradingview_chart_url
 from trade_journal import calculate_realized_r, parse_positive_price, calculate_realized_pnl
-from risk_manager import calculate_position_plan, calculate_reward_targets
+from risk_manager import calculate_position_plan, calculate_reward_targets\nfrom signal_chart import render_signal_chart
 from terminal_ui import (render_terminal_home, terminal_home_keyboard, render_market,
                           market_keyboard, section_keyboard, render_risk_page, render_settings_page)
 
@@ -884,6 +884,7 @@ async def save_live_signal(sig: dict, source: str = "live") -> int:
                     "regime": regime,
                     "reason": reason,
                     "score": score,
+                    "chart_candles": sig.get("chart_candles", []),
                 }
                 await conn.execute("""
                     INSERT INTO outbox (signal_id, kind, payload)
@@ -932,6 +933,20 @@ async def notify_channel(sig: dict) -> bool:
                 "score": sig.get("score"),
                 "reason": sig.get("reason", regime),
             })
+            chart_candles = sig.get("chart_candles") or []
+            if chart_candles:
+                try:
+                    chart_bytes = render_signal_chart(
+                        chart_candles, coin, direction, entry, sl
+                    )
+                    await bot.send_photo(
+                        chat_id=SIGNAL_CHANNEL_ID,
+                        photo=BufferedInputFile(chart_bytes, filename=f"{coin.lower()}_signal.png"),
+                        caption=f"📊 {coin}/USDT · 15м · {direction}\\nАвторский график по закрытым свечам BingX; не скриншот TradingView.",
+                    )
+                except Exception:
+                    # Chart failure must not block a valid signal from reaching the channel.
+                    logging.exception("Could not render/send chart for %s", coin)
             await bot.send_message(
                 chat_id=SIGNAL_CHANNEL_ID,
                 text=text,
