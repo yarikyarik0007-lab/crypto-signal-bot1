@@ -169,6 +169,74 @@ def section_keyboard(back="back") -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
+def render_coin_overview(state: dict) -> str:
+    coin = state.get("coin", "—")
+    status = state.get("status", "NONE")
+    if not state.get("ok"):
+        return "\\n".join([
+            "╭━━━━━━━━━━━━━━━━━━━━╮",
+            f"      🪙 <b>{coin}</b> · {STATUS.get(status, '⚪')}",
+            "╰━━━━━━━━━━━━━━━━━━━━╯",
+            "",
+            "📡 <i>Источник: BingX</i>",
+            "",
+            "⏳ Котировки сейчас недоступны.",
+            "Нажми «Обновить» или вернись к обзору рынка.",
+        ])
+    return "\\n".join([
+        "╭━━━━━━━━━━━━━━━━━━━━╮",
+        f"      🪙 <b>{coin}</b> · {STATUS.get(status, '⚪')} <b>{STATUS_LABEL.get(status, 'Нет статуса')}</b>",
+        "╰━━━━━━━━━━━━━━━━━━━━╯",
+        "",
+        f"💰 <b>{_price(state.get('price'))}</b>",
+        f"24 часа: <b>{_change(state.get('change_24h'))}</b>",
+        f"Тренд: <b>{state.get('trend') or 'н/д'}</b>",
+        "",
+        "━━━━━━━━━━━━━━━━━━━━",
+        "<i>Статус показывает стадию сетапа, а не команду на вход.</i>",
+        "Сигнал публикуется отдельно — только после прохождения фильтров.",
+    ])
+
+
+def render_technical_details(state: dict) -> str:
+    coin = state.get("coin", "—")
+    if not state.get("ok"):
+        return f"📋 <b>ТЕХНИЧЕСКИЙ АНАЛИЗ · {coin}</b>\\n\\nКотировки BingX недоступны. Обнови данные и попробуй снова."
+    rsi = state.get("rsi")
+    rsi_text = f"{float(rsi):.1f}" if rsi is not None else "н/д"
+    if rsi is None:
+        rsi_hint = "Недостаточно данных для оценки."
+    elif float(rsi) >= 70:
+        rsi_hint = "Высокая зона — импульс может быть перегрет."
+    elif float(rsi) <= 30:
+        rsi_hint = "Низкая зона — возможна перепроданность."
+    else:
+        rsi_hint = "Нейтральная область; сам по себе RSI не даёт вход."
+    atr = state.get("atr")
+    atr_pct = state.get("atr_pct")
+    atr_text = f"{_price(atr)} · {float(atr_pct):.2f}%" if atr is not None and atr_pct is not None else "н/д"
+    return "\\n".join([
+        "╭━━━━━━━━━━━━━━━━━━━━╮",
+        f"    📐 <b>АНАЛИЗ · {coin}</b>",
+        "╰━━━━━━━━━━━━━━━━━━━━╯",
+        "",
+        "📊 <b>ИМПУЛЬС</b>",
+        f"RSI (14): <b>{rsi_text}</b>",
+        f"<i>{rsi_hint}</i>",
+        f"MACD: <b>{state.get('macd_desc') or 'н/д'}</b>",
+        "",
+        "📈 <b>ТРЕНД И ОБЪЁМ</b>",
+        f"EMA: <b>{state.get('ema_desc') or 'н/д'}</b>",
+        f"Объём: <b>{state.get('volume_desc') or 'н/д'}</b>",
+        "",
+        "🌡 <b>ВОЛАТИЛЬНОСТЬ</b>",
+        f"ATR (14): <b>{atr_text}</b>",
+        "",
+        "Источник: BingX · таймфрейм карточки 4ч.",
+        "<i>Индикаторы — контекст, не самостоятельный сигнал.</i>",
+    ])
+
+
 def render_risk_page() -> str:
     return "\n".join([
         "╭━━━━━━━━━━━━━━━━━━━━╮",
