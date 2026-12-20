@@ -3229,6 +3229,75 @@ async def start_web_server():
     logging.info(f"Web server started on port {port}")
 
 
+async def ensure_personal_tables(conn) -> None:
+    """Create per-user journal and risk settings tables; safe to run repeatedly."""
+# Личные решения пользователя по сигналам не меняют общий статус сетапа.
+await conn.execute("""
+    CREATE TABLE IF NOT EXISTS signal_user_actions (
+        signal_id BIGINT NOT NULL REFERENCES signals(id) ON DELETE CASCADE,
+        user_id BIGINT NOT NULL,
+        decision TEXT NOT NULL CHECK (decision IN ('ENTERED', 'SKIPPED')),
+        note TEXT,
+        actual_entry_price DOUBLE PRECISION,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (signal_id, user_id)
+    )
+""")
+await conn.execute("""
+    CREATE INDEX IF NOT EXISTS idx_signal_user_actions_user
+    ON signal_user_actions (user_id, updated_at DESC)
+""")
+await conn.execute("""
+    ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS exit_price DOUBLE PRECISION
+""")
+await conn.execute("""
+    ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS realized_r DOUBLE PRECISION
+""")
+await conn.execute("""
+    ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ
+""")
+await conn.execute("""
+    CREATE TABLE IF NOT EXISTS signal_user_notes (
+        signal_id BIGINT NOT NULL REFERENCES signals(id) ON DELETE CASCADE,
+        user_id BIGINT NOT NULL,
+        note TEXT NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (signal_id, user_id)
+    )
+""")
+await conn.execute("""
+    CREATE TABLE IF NOT EXISTS signal_user_prompts (
+        prompt_message_id BIGINT NOT NULL,
+        user_id BIGINT NOT NULL,
+        signal_id BIGINT NOT NULL REFERENCES signals(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('ENTRY', 'NOTE', 'EXIT')),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (prompt_message_id, user_id)
+    )
+""")
+await conn.execute("""
+    CREATE TABLE IF NOT EXISTS user_risk_settings (
+        user_id BIGINT PRIMARY KEY,
+        capital DOUBLE PRECISION,
+        risk_pct DOUBLE PRECISION,
+        max_daily_loss_pct DOUBLE PRECISION,
+        market TEXT CHECK (market IN ('spot', 'perpetual')),
+        leverage DOUBLE PRECISION NOT NULL DEFAULT 1,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+""")
+await conn.execute("""
+    CREATE TABLE IF NOT EXISTS user_risk_prompts (
+        prompt_message_id BIGINT NOT NULL,
+        user_id BIGINT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('CAPITAL', 'RISK_PCT', 'DAILY_LOSS', 'LEVERAGE')),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (prompt_message_id, user_id)
+    )
+""")
+
+
+
 async def init_database() -> None:
     """Подключается к PostgreSQL и создаёт таблицы signals и outbox."""
     global _DB_POOL, _OUTBOX_READY
@@ -3274,70 +3343,7 @@ async def init_database() -> None:
                 CREATE INDEX IF NOT EXISTS idx_signals_status
                 ON signals (status)
             """)
-            # Личные решения пользователя по сигналам не меняют общий статус сетапа.
-            await conn.execute("""
-                CREATE TABLE IF NOT EXISTS signal_user_actions (
-                    signal_id BIGINT NOT NULL REFERENCES signals(id) ON DELETE CASCADE,
-                    user_id BIGINT NOT NULL,
-                    decision TEXT NOT NULL CHECK (decision IN ('ENTERED', 'SKIPPED')),
-                    note TEXT,
-                    actual_entry_price DOUBLE PRECISION,
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                    PRIMARY KEY (signal_id, user_id)
-                )
-            """)
-            await conn.execute("""
-                CREATE INDEX IF NOT EXISTS idx_signal_user_actions_user
-                ON signal_user_actions (user_id, updated_at DESC)
-            """)
-            await conn.execute("""
-                ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS exit_price DOUBLE PRECISION
-            """)
-            await conn.execute("""
-                ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS realized_r DOUBLE PRECISION
-            """)
-            await conn.execute("""
-                ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ
-            """)
-            await conn.execute("""
-                CREATE TABLE IF NOT EXISTS signal_user_notes (
-                    signal_id BIGINT NOT NULL REFERENCES signals(id) ON DELETE CASCADE,
-                    user_id BIGINT NOT NULL,
-                    note TEXT NOT NULL,
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                    PRIMARY KEY (signal_id, user_id)
-                )
-            """)
-            await conn.execute("""
-                CREATE TABLE IF NOT EXISTS signal_user_prompts (
-                    prompt_message_id BIGINT NOT NULL,
-                    user_id BIGINT NOT NULL,
-                    signal_id BIGINT NOT NULL REFERENCES signals(id) ON DELETE CASCADE,
-                    kind TEXT NOT NULL CHECK (kind IN ('ENTRY', 'NOTE', 'EXIT')),
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                    PRIMARY KEY (prompt_message_id, user_id)
-                )
-            """)
-            await conn.execute("""
-                CREATE TABLE IF NOT EXISTS user_risk_settings (
-                    user_id BIGINT PRIMARY KEY,
-                    capital DOUBLE PRECISION,
-                    risk_pct DOUBLE PRECISION,
-                    max_daily_loss_pct DOUBLE PRECISION,
-                    market TEXT CHECK (market IN ('spot', 'perpetual')),
-                    leverage DOUBLE PRECISION NOT NULL DEFAULT 1,
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                )
-            """)
-            await conn.execute("""
-                CREATE TABLE IF NOT EXISTS user_risk_prompts (
-                    prompt_message_id BIGINT NOT NULL,
-                    user_id BIGINT NOT NULL,
-                    kind TEXT NOT NULL CHECK (kind IN ('CAPITAL', 'RISK_PCT', 'DAILY_LOSS', 'LEVERAGE')),
-                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                    PRIMARY KEY (prompt_message_id, user_id)
-                )
-            """)
+            await ensure_personal_tables(conn)
             await conn.execute("""
                 ALTER TABLE signals
                 ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'live'
