@@ -3074,6 +3074,7 @@ def _risk_keyboard(user_id: int, market: str | None = None):
          InlineKeyboardButton(text="⚖️ Плечо", callback_data="risk_edit:LEVERAGE")],
         [InlineKeyboardButton(text="Spot", callback_data="risk_market:spot"),
          InlineKeyboardButton(text="Perpetual", callback_data="risk_market:perpetual")],
+        [InlineKeyboardButton(text="🔔 Включить / выключить мониторинг", callback_data="risk_monitor:toggle")],
         [InlineKeyboardButton(text="🏠 Терминал", callback_data="back")],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -3084,7 +3085,7 @@ async def _render_user_risk(user_id: int) -> str:
         return "🛡 <b>МОЙ РИСК</b>\n\nPostgreSQL не подключён — настройки не сохранены."
     async with _DB_POOL.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT capital, risk_pct, max_daily_loss_pct, market, leverage FROM user_risk_settings WHERE user_id = $1",
+            "SELECT capital, risk_pct, max_daily_loss_pct, market, leverage, monitor_enabled FROM user_risk_settings WHERE user_id = $1",
             user_id,
         )
         today_pnl = await conn.fetchval("""
@@ -3094,7 +3095,7 @@ async def _render_user_risk(user_id: int) -> str:
               AND closed_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
         """, user_id)
     if not row:
-        row = {"capital": None, "risk_pct": None, "max_daily_loss_pct": None, "market": None, "leverage": 1}
+        row = {"capital": None, "risk_pct": None, "max_daily_loss_pct": None, "market": None, "leverage": 1, "monitor_enabled": False}
     fmt = lambda value, suffix="": (f"{float(value):,.4g}{suffix}" if value is not None else "не задано")
     market_label = {"spot": "Spot", "perpetual": "Perpetual"}.get(row["market"], "не выбран")
     daily_amount = (
@@ -3115,6 +3116,7 @@ async def _render_user_risk(user_id: int) -> str:
         f"Остаток дневного лимита: <b>{remaining_loss_budget:,.2f} USDT</b>" if remaining_loss_budget is not None else "Остаток дневного лимита: не задан",
         f"Рынок: <b>{market_label}</b>",
         f"Плечо для расчёта: <b>{fmt(row['leverage'], 'x')}</b>",
+        f"Мониторинг открытых сделок: <b>{'включён' if row['monitor_enabled'] else 'выключен'}</b>",
         "",
         "Укажи параметры кнопками ниже. Пока капитал, риск и рынок не заданы, объём позиции не рассчитывается.",
         "Размер позиции будет считаться от расстояния до стопа. Плечо меняет оценку маржи, но не допустимый убыток.",
@@ -3165,6 +3167,32 @@ async def cb_risk_edit(callback: CallbackQuery):
             ON CONFLICT (prompt_message_id, user_id) DO NOTHING
         """, prompt.message_id, int(callback.from_user.id), kind)
     await callback.answer("Жду значение.")
+
+
+@router.callback_query(F.data == "risk_monitor:toggle")
+async def cb_risk_monitor_toggle(callback: CallbackQuery):
+    if _DB_POOL is None or callback.from_user is None:
+        await callback.answer("Хранилище недоступно.", show_alert=True)
+        return
+    user_id = int(callback.from_user.id)
+    async with _DB_POOL.acquire() as conn:
+        current = await conn.fetchval(
+            "SELECT monitor_enabled FROM user_risk_settings WHERE user_id = $1",
+            user_id,
+        )
+        enabled = not bool(current)
+        await conn.execute("""
+            INSERT INTO user_risk_settings (user_id, monitor_enabled)
+            VALUES ($1, $2)
+            ON CONFLICT (user_id) DO UPDATE SET
+                monitor_enabled = EXCLUDED.monitor_enabled,
+                updated_at = NOW()
+        """, user_id, enabled)
+    await callback.answer("Мониторинг включён." if enabled else "Мониторинг выключен.")
+    await callback.message.edit_text(
+        await _render_user_risk(user_id),
+        reply_markup=_risk_keyboard(user_id),
+    )
 
 
 @router.callback_query(F.data.startswith("risk_market:"))
@@ -3730,9 +3758,13 @@ async def ensure_personal_tables(conn) -> None:
             risk_pct DOUBLE PRECISION,
             max_daily_loss_pct DOUBLE PRECISION,
             market TEXT CHECK (market IN ('spot', 'perpetual')),
+            monitor_enabled BOOLEAN NOT NULL DEFAULT FALSE,
             leverage DOUBLE PRECISION NOT NULL DEFAULT 1,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
+    """)
+    await conn.execute("""
+        ALTER TABLE user_risk_settings ADD COLUMN IF NOT EXISTS monitor_enabled BOOLEAN NOT NULL DEFAULT FALSE
     """)
     await conn.execute("""
         CREATE TABLE IF NOT EXISTS user_risk_prompts (
@@ -3796,6 +3828,7 @@ async def monitor_user_trades() -> None:
               AND a.actual_entry_price IS NOT NULL
               AND a.closed_at IS NULL
               AND COALESCE(a.market_at_entry, r.market) IN ('spot', 'perpetual')
+              AND r.monitor_enabled IS TRUE
             ORDER BY a.updated_at DESC
             LIMIT 200
         """)
