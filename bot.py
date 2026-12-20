@@ -2573,6 +2573,10 @@ async def cb_signal_decision(callback: CallbackQuery):
                 await callback.answer("Сигнал не найден.", show_alert=True)
                 return
             await conn.execute("""
+                DELETE FROM signal_user_prompts
+                WHERE signal_id = $1 AND user_id = $2
+            """, signal_id, int(callback.from_user.id))
+            await conn.execute("""
                 INSERT INTO signal_user_actions (signal_id, user_id, decision)
                 VALUES ($1, $2, $3)
                 ON CONFLICT (signal_id, user_id)
@@ -2619,6 +2623,9 @@ async def cb_signal_size(callback: CallbackQuery):
             return
         if not settings or any(settings[k] is None for k in ("capital", "risk_pct", "market")):
             await callback.answer("Сначала заполни капитал, риск и рынок в разделе «Мой риск».", show_alert=True)
+            return
+        if signal["entry_price"] is None or signal["stop_loss"] is None:
+            await callback.answer("У сигнала нет корректных цены входа или стопа.", show_alert=True)
             return
         plan = calculate_position_plan(
             direction=str(signal["direction"]),
@@ -2874,6 +2881,7 @@ async def _render_user_risk(user_id: int) -> str:
         "",
         "Укажи параметры кнопками ниже. Пока капитал, риск и рынок не заданы, объём позиции не рассчитывается.",
         "Размер позиции будет считаться от расстояния до стопа. Плечо меняет оценку маржи, но не допустимый убыток.",
+        "Дневной лимит пока сохраняется как ориентир и не блокирует сделки автоматически.",
         "Расчёт предварительный: без комиссий, funding, проскальзывания и биржевых шагов количества.",
     ])
 
