@@ -3092,17 +3092,19 @@ async def cb_risk_market(callback: CallbackQuery):
 async def cb_journal(callback: CallbackQuery):
     await callback.answer()
     lines = ["📒 <b>ЖУРНАЛ СИГНАЛОВ</b>", "<i>История обнаруженных сетапов и их исходов</i>", ""]
+    builder = InlineKeyboardBuilder()
     if _DB_POOL is None:
         lines.append("⚠️ PostgreSQL пока не подключён.")
     else:
         try:
             async with _DB_POOL.acquire() as conn:
                 rows = await conn.fetch("""
-                    SELECT s.coin, s.direction, s.status, s.entry_price, s.stop_loss,
+                    SELECT s.id, s.coin, s.direction, s.status, s.entry_price, s.stop_loss,
                            s.take_profit, s.result_r, s.created_at, s.closed_at,
                            a.decision AS user_decision, a.note AS action_note,
-                           a.actual_entry_price, a.exit_price AS user_exit_price,
-                           a.realized_r AS user_realized_r, a.closed_at AS user_closed_at,
+                           a.actual_entry_price, a.actual_quantity, a.exit_price AS user_exit_price,
+                           a.realized_r AS user_realized_r, a.realized_pnl_usd,
+                           a.realized_pnl_pct, a.closed_at AS user_closed_at,
                            n.note AS user_note
                     FROM signals s
                     LEFT JOIN signal_user_actions a
@@ -3129,11 +3131,17 @@ async def cb_journal(callback: CallbackQuery):
                     f"{emoji} <b>{row['coin']} {direction}</b> · {html.escape(status)}{result}\n"
                     f"Сигнал: {_format_price(row['entry_price'])} · SL {_format_price(row['stop_loss'])} · "
                     f"TP {_format_price(row['take_profit'])}\n"
-                    f"Твой вход: {_format_price(row['actual_entry_price'])} · выход: {_format_price(row['user_exit_price'])}\n"
-                    f"{decision}"
+                    f"Твой вход: {_format_price(row['actual_entry_price'])} · выход: {_format_price(row['user_exit_price'])}\\n"
+                    f"Количество: {_format_price(row['actual_quantity'])} · {decision}"
                     + (f" · {float(row['user_realized_r']):+.2f}R" if row["user_realized_r"] is not None else "")
-                    + f"\n<i>{date}</i>"
+                    + (f" · {float(row['realized_pnl_usd']):+.2f} USDT ({float(row['realized_pnl_pct']):+.2f}%)" if row["realized_pnl_usd"] is not None and row["realized_pnl_pct"] is not None else "")
+                    + f"\\n<i>{date}</i>"
                 )
+                if row["user_decision"] == "ENTERED" and row["actual_entry_price"] is not None:
+                    builder.row(
+                        InlineKeyboardButton(text=f"📦 {row['coin']} · объём", callback_data=f"signal_quantity:{row['id']}"),
+                        InlineKeyboardButton(text=f"💸 {row['coin']} · расходы", callback_data=f"signal_costs:{row['id']}"),
+                    )
                 if row["user_note"]:
                     lines.append("Заметка: " + html.escape(str(row["user_note"])))
                 lines.append("")
