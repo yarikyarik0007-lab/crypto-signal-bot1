@@ -2576,7 +2576,9 @@ async def cb_signal_decision(callback: CallbackQuery):
                 INSERT INTO signal_user_actions (signal_id, user_id, decision)
                 VALUES ($1, $2, $3)
                 ON CONFLICT (signal_id, user_id)
-                DO UPDATE SET decision = EXCLUDED.decision, updated_at = NOW()
+                DO UPDATE SET decision = EXCLUDED.decision,
+                    actual_entry_price = NULL, exit_price = NULL, realized_r = NULL,
+                    closed_at = NULL, updated_at = NOW()
             """, signal_id, int(callback.from_user.id), decision)
             if decision == "ENTERED":
                 prompt = await callback.message.answer(
@@ -2627,7 +2629,7 @@ async def cb_signal_size(callback: CallbackQuery):
             stop=float(signal["stop_loss"]),
             leverage=float(settings["leverage"] or 1),
         )
-        text = "\\n".join([
+        text = "\n".join([
             f"🧮 <b>РАСЧЁТ ПОЗИЦИИ · {html.escape(str(signal['coin']))}</b>",
             f"Направление: <b>{plan.direction}</b> · рынок: <b>{plan.market.upper()}</b>",
             f"Вход: <code>{plan.entry:,.8g}</code>",
@@ -2850,7 +2852,7 @@ def _risk_keyboard(user_id: int, market: str | None = None):
 
 async def _render_user_risk(user_id: int) -> str:
     if _DB_POOL is None:
-        return "🛡 <b>МОЙ РИСК</b>\\n\\nPostgreSQL не подключён — настройки не сохранены."
+        return "🛡 <b>МОЙ РИСК</b>\n\nPostgreSQL не подключён — настройки не сохранены."
     async with _DB_POOL.acquire() as conn:
         row = await conn.fetchrow(
             "SELECT capital, risk_pct, max_daily_loss_pct, market, leverage FROM user_risk_settings WHERE user_id = $1",
@@ -2860,7 +2862,7 @@ async def _render_user_risk(user_id: int) -> str:
         row = {"capital": None, "risk_pct": None, "max_daily_loss_pct": None, "market": None, "leverage": 1}
     fmt = lambda value, suffix="": (f"{float(value):,.4g}{suffix}" if value is not None else "не задано")
     market_label = {"spot": "Spot", "perpetual": "Perpetual"}.get(row["market"], "не выбран")
-    return "\\n".join([
+    return "\n".join([
         "🛡 <b>МОЙ РИСК</b>",
         "<i>Персональные настройки хранятся отдельно для твоего Telegram ID</i>",
         "",
@@ -2898,6 +2900,15 @@ async def cb_risk_edit(callback: CallbackQuery):
     if kind not in prompts:
         await callback.answer("Неизвестный параметр.", show_alert=True)
         return
+    if kind == "LEVERAGE":
+        async with _DB_POOL.acquire() as conn:
+            current_market = await conn.fetchval(
+                "SELECT market FROM user_risk_settings WHERE user_id = $1",
+                int(callback.from_user.id),
+            )
+        if current_market == "spot":
+            await callback.answer("Для Spot плечо не используется — расчёт остаётся 1x.", show_alert=True)
+            return
     prompt = await callback.message.answer(
         prompts[kind][0],
         reply_markup=ForceReply(selective=True, input_field_placeholder=prompts[kind][1]),
@@ -2924,7 +2935,9 @@ async def cb_risk_market(callback: CallbackQuery):
         await conn.execute("""
             INSERT INTO user_risk_settings (user_id, market)
             VALUES ($1, $2)
-            ON CONFLICT (user_id) DO UPDATE SET market = EXCLUDED.market, updated_at = NOW()
+            ON CONFLICT (user_id) DO UPDATE SET market = EXCLUDED.market,
+                leverage = CASE WHEN EXCLUDED.market = 'spot' THEN 1 ELSE user_risk_settings.leverage END,
+                updated_at = NOW()
         """, int(callback.from_user.id), market)
     await callback.answer("Рынок сохранён.")
     await callback.message.edit_text(
