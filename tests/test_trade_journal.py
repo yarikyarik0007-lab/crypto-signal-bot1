@@ -1,6 +1,6 @@
 import pytest
 
-from trade_journal import calculate_realized_r, parse_positive_price, calculate_realized_pnl
+from trade_journal import (calculate_realized_r, parse_positive_price, calculate_realized_pnl,\n                            classify_trade_price_state)
 
 
 def test_parse_positive_price_accepts_decimal_comma():
@@ -53,3 +53,25 @@ def test_realized_pnl_rejects_negative_trading_fee():
             "LONG", entry=100, exit_price=101, quantity=1, capital=1000,
             entry_fee_usd=-0.1,
         )
+
+
+
+def test_live_trade_price_state_long_stop_target_and_warnings():
+    assert classify_trade_price_state("LONG", 100, 95, 110, 94.9) == "STOP_HIT"
+    assert classify_trade_price_state("LONG", 100, 95, 110, 110) == "TARGET_HIT"
+    assert classify_trade_price_state("LONG", 100, 95, 110, 96) == "NEAR_STOP"
+    assert classify_trade_price_state("LONG", 100, 95, 110, 108) == "NEAR_TARGET"
+    assert classify_trade_price_state("LONG", 100, 95, 110, 103) == "CLEAR"
+
+
+def test_live_trade_price_state_short_stop_target_and_warnings():
+    assert classify_trade_price_state("SHORT", 100, 105, 90, 106) == "STOP_HIT"
+    assert classify_trade_price_state("SHORT", 100, 105, 90, 89) == "TARGET_HIT"
+    assert classify_trade_price_state("SHORT", 100, 105, 90, 104) == "NEAR_STOP"
+    assert classify_trade_price_state("SHORT", 100, 105, 90, 92) == "NEAR_TARGET"
+    assert classify_trade_price_state("SHORT", 100, 105, 90, 97) == "CLEAR"
+
+
+def test_live_trade_price_state_rejects_invalid_geometry():
+    with pytest.raises(ValueError):
+        classify_trade_price_state("LONG", 100, 101, 110, 105)
