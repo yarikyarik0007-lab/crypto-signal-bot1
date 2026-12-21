@@ -49,6 +49,38 @@ DATA_NOTE = "📡 <i>Рыночные данные BingX</i>"
 _MARKET_CACHE: dict[str, dict] = {}
 _SESSION: aiohttp.ClientSession | None = None
 _DB_POOL: asyncpg.Pool | None = None
+
+async def is_auto_execution_paused() -> bool:
+    """Fail closed: unavailable DB/control row always blocks new Demo entries."""
+    if _DB_POOL is None:
+        return True
+    try:
+        async with _DB_POOL.acquire() as conn:
+            paused = await conn.fetchval(
+                "SELECT paused FROM auto_execution_control WHERE id = 1"
+            )
+        return True if paused is None else bool(paused)
+    except Exception:
+        logging.exception("Could not read persistent auto-execution stop; blocking entries")
+        return True
+
+
+async def set_auto_execution_paused(paused: bool) -> None:
+    """Persist the admin-controlled kill switch for new Demo entries only."""
+    if _DB_POOL is None:
+        raise RuntimeError("PostgreSQL недоступен: переключатель не изменён.")
+    async with _DB_POOL.acquire() as conn:
+        await conn.execute(
+            """
+            INSERT INTO auto_execution_control (id, paused, updated_at)
+            VALUES (1, $1, NOW())
+            ON CONFLICT (id) DO UPDATE
+            SET paused = EXCLUDED.paused, updated_at = NOW()
+            """,
+            bool(paused),
+        )
+
+
 _BOT: Bot | None = None
 _OUTBOX_READY = False
 _BACKTEST_ALL_RUNNING = False
@@ -3997,6 +4029,18 @@ async def init_database() -> None:
                 )
             """)
             await conn.execute("""
+                CREATE TABLE IF NOT EXISTS auto_execution_control (
+                    id SMALLINT PRIMARY KEY CHECK (id = 1),
+                    paused BOOLEAN NOT NULL DEFAULT FALSE,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            await conn.execute("""
+                INSERT INTO auto_execution_control (id, paused)
+                VALUES (1, FALSE)
+                ON CONFLICT (id) DO NOTHING
+            """)
+            await conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_signals_created_at
                 ON signals (created_at DESC)
             """)
@@ -4301,6 +4345,76 @@ async def cmd_upscale_id(message: Message):
     except Exception as exc:
         logging.warning("Upscale account ID lookup failed: %s", exc)
         await message.answer(f"Upscale: {html.escape(str(exc))}")
+
+
+@router.message(Command("auto_stop"))
+async def cmd_auto_stop(message: Message):
+    """Emergency stop: block new Demo entries without touching open positions."""
+    if not message.from_user or not ADMIN_USER_ID or str(message.from_user.id) != ADMIN_USER_ID:
+        await message.answer("⛔ Команда доступна только администратору.")
+        return
+    if message.chat.type != "private":
+        await message.answer("Открой личный чат с ботом и повтори /auto_stop.")
+        return
+    try:
+        await set_auto_execution_paused(True)
+        await message.answer(
+            "🛑 <b>АВТООТКРЫТИЕ ОСТАНОВЛЕНО</b>\n\n"
+            "Новые входы на Upscale Demo заблокированы. Аналитика и сигналы продолжают работать. "
+            "Уже открытые позиции и их SL/TP не затрагиваются.\n\n"
+            "Для повторного включения: /auto_resume"
+        )
+    except Exception as exc:
+        logging.exception("Could not activate auto-execution stop")
+        await message.answer(f"❌ Не удалось подтвердить остановку: {html.escape(str(exc))}. "
+                             "Считай автооткрытие заблокированным до проверки БД.")
+
+
+@router.message(Command("auto_resume"))
+async def cmd_auto_resume(message: Message):
+    """Explicit admin action to allow new Demo entries again."""
+    if not message.from_user or not ADMIN_USER_ID or str(message.from_user.id) != ADMIN_USER_ID:
+        await message.answer("⛔ Команда доступна только администратору.")
+        return
+    if message.chat.type != "private":
+        await message.answer("Открой личный чат с ботом и повтори /auto_resume.")
+        return
+    try:
+        await set_auto_execution_paused(False)
+        enabled = os.getenv("UPSCALE_AUTO_TRADING_ENABLED", "").lower() in ("1", "true", "yes")
+        if enabled:
+            await message.answer(
+                "🟢 <b>АВТООТКРЫТИЕ РАЗРЕШЕНО</b>\n\n"
+                "Новые Demo-входы снова допускаются, но только при прохождении всех проверок стратегии, "
+                "лимитов риска и защитных SL/TP."
+            )
+        else:
+            await message.answer(
+                "Переключатель снят, но автоисполнение всё ещё выключено в Render: "
+                "UPSCALE_AUTO_TRADING_ENABLED не включён."
+            )
+    except Exception as exc:
+        logging.exception("Could not resume auto-execution")
+        await message.answer(f"❌ Не удалось изменить переключатель: {html.escape(str(exc))}")
+
+
+@router.message(Command("auto_status"))
+async def cmd_auto_status(message: Message):
+    if not message.from_user or not ADMIN_USER_ID or str(message.from_user.id) != ADMIN_USER_ID:
+        await message.answer("⛔ Команда доступна только администратору.")
+        return
+    if message.chat.type != "private":
+        await message.answer("Открой личный чат с ботом и повтори /auto_status.")
+        return
+    enabled = os.getenv("UPSCALE_AUTO_TRADING_ENABLED", "").lower() in ("1", "true", "yes")
+    paused = await is_auto_execution_paused()
+    state = "🛑 ОСТАНОВЛЕНО" if paused else "🟢 РАЗРЕШЕНО"
+    await message.answer(
+        "<b>АВТООТКРЫТИЕ · DEMO</b>\n"
+        f"Переключатель: <b>{state}</b>\n"
+        f"Переменная Render: <b>{'включена' if enabled else 'выключена'}</b>\n\n"
+        "Остановка блокирует только новые входы; открытые позиции не закрываются."
+    )
 
 
 @router.message(Command("upscale_status"))

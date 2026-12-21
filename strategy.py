@@ -327,16 +327,22 @@ def apply(g):
                                 )
                                 if market is None:
                                     raise RuntimeError(f"Upscale market is unavailable for {coin}")
-                                execution = await g["execute_demo_signal"](
-                                    g["_SESSION"], api_key, snapshot["account"], snapshot["risk"],
-                                    market, sig, snapshot["positions"], snapshot["orders"],
-                                )
-                                logging.warning(
-                                    "UPSCALE DEMO ORDER ACCEPTED signal=%s coin=%s order=%s risk_usd=%s leverage=%s",
-                                    signal_id, coin, (execution.get("order") or {}).get("id"),
-                                    (execution.get("plan") or {}).get("riskUsd"),
-                                    (execution.get("plan") or {}).get("leverageValue"),
-                                )
+                                if await g["is_auto_execution_paused"]():
+                                    logging.warning(
+                                        "UPSCALE DEMO AUTO-ENTRY PAUSED signal=%s coin=%s",
+                                        signal_id, coin,
+                                    )
+                                else:
+                                    execution = await g["execute_demo_signal"](
+                                        g["_SESSION"], api_key, snapshot["account"], snapshot["risk"],
+                                        market, sig, snapshot["positions"], snapshot["orders"],
+                                    )
+                                    logging.warning(
+                                        "UPSCALE DEMO ORDER ACCEPTED signal=%s coin=%s order=%s risk_usd=%s leverage=%s",
+                                        signal_id, coin, (execution.get("order") or {}).get("id"),
+                                        (execution.get("plan") or {}).get("riskUsd"),
+                                        (execution.get("plan") or {}).get("leverageValue"),
+                                    )
                             except Exception as execution_error:
                                 logging.exception(
                                     "UPSCALE DEMO AUTO-ENTRY BLOCKED signal=%s coin=%s reason=%s",
