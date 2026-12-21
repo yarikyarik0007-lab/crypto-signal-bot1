@@ -195,6 +195,23 @@ class UpscaleExecutionPostSubmitTests(unittest.IsolatedAsyncioTestCase):
                 self.signal, [], [],
             )
         self.assertEqual(result["order"]["status"], "executed")
+        self.assertTrue(result["protectionVerified"])
+
+    async def test_unrecognized_order_status_is_not_reported_as_protected(self):
+        async def fake_api(session, api_key, method, path, body=None, idempotency_key=None):
+            if method == "POST":
+                return {"id": "order-unknown", "status": "pending"}
+            raise AssertionError((method, path))
+
+        with patch.dict(os.environ, {
+            "UPSCALE_DEMO_ACCOUNT_ID": self.account["accountId"],
+            "UPSCALE_AUTO_TRADING_ENABLED": "true",
+        }), patch("upscale_execution._api", new=AsyncMock(side_effect=fake_api)):
+            with self.assertRaisesRegex(UpscaleAPIError, "неподтверждённый статус"):
+                await execute_demo_signal(
+                    object(), "usk_test", self.account, self.risk, self.market,
+                    self.signal, [], [],
+                )
 
     async def test_unprotected_pending_order_is_cancelled(self):
         calls = []
