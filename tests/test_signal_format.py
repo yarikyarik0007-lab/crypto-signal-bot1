@@ -23,7 +23,7 @@ def test_long_signal_has_clear_levels_and_risk_reward():
     assert "−1.10%" in message and "+2.20%" in message
     assert "Соотношение риск/прибыль: <b>1 : 2.00</b>" in message
     assert "Часовой тренд направлен вверх" in message
-    assert "Плечо в расчёте: <b>3×</b> (информационно)" in message
+    assert "Плечо в расчёте: <b>3×</b>" in message
     assert "Риск на сделку от депозита: 0.50%" in message
     assert "комиссия 0.05%" in message
     assert "проскальзывание 0.02%" in message
