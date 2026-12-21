@@ -61,30 +61,32 @@ def assess_account_risk(account: dict, risk: dict, projected_loss: Decimal) -> d
     if min(equity, day_start, initial) <= 0 or projected_loss <= 0:
         raise UpscaleAPIError("Снимок Equity или начальный баланс некорректен.")
 
-    daily_limit_pct = _decimal(account.get("maxDailyDrawdown"), "maxDailyDrawdown")
+    daily_raw = account.get("maxDailyDrawdown")
+    daily_limit_pct = _decimal(daily_raw, "maxDailyDrawdown") if daily_raw is not None else Decimal("0")
     total_raw = account.get("maxTotalDrawdown")
     trailing_raw = account.get("maxTrailingTotalDrawdown")
     total_limit_pct = _decimal(total_raw, "maxTotalDrawdown") if total_raw is not None else Decimal("0")
     trailing_limit_pct = _decimal(trailing_raw, "maxTrailingTotalDrawdown") if trailing_raw is not None else Decimal("0")
-    if daily_limit_pct <= 0 or (total_limit_pct <= 0 and trailing_limit_pct <= 0):
-        raise UpscaleAPIError("Не удалось определить официальные лимиты просадки этой фазы.")
+    if total_limit_pct <= 0 and trailing_limit_pct <= 0:
+        raise UpscaleAPIError("Не удалось определить официальный общий лимит просадки этой фазы.")
 
-    official_daily = day_start * daily_limit_pct / 100
     internal_daily = day_start * INTERNAL_DAILY_DD
+    official_daily = day_start * daily_limit_pct / 100 if daily_limit_pct > 0 else internal_daily
     daily_cap = min(official_daily * Decimal("0.50"), internal_daily)
     daily_used = max(Decimal("0"), day_start - equity)
     if daily_used + projected_loss > daily_cap:
         raise UpscaleAPIError("Вход заблокирован: исчерпан внутренний дневной лимит риска.")
 
-    total_used = max(Decimal("0"), initial - equity)
     if total_limit_pct > 0:
+        total_used = max(Decimal("0"), initial - equity)
         total_cap = initial * total_limit_pct / 100
     else:
         max_equity = from_fp9(risk.get("maxEquity"))
+        total_used = max(Decimal("0"), max_equity - equity)
         total_cap = max_equity * trailing_limit_pct / 100
-        drawdown_base = account.get("drawdownBase")
-        if drawdown_base is not None:
-            total_cap = min(total_cap, from_fp9(drawdown_base) - from_fp9(account.get("maxDrawdownStop")))
+        stop_level = account.get("maxDrawdownStop")
+        if stop_level is not None:
+            total_cap = min(total_cap, max_equity - from_fp9(stop_level))
     total_cap = min(total_cap * Decimal("0.50"), initial * INTERNAL_TOTAL_DD)
     if total_used + projected_loss > total_cap:
         raise UpscaleAPIError("Вход заблокирован: недостаточный запас до общей просадки.")
