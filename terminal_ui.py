@@ -86,9 +86,10 @@ def terminal_home_keyboard(states: dict) -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="🔄 Обновить", callback_data="refresh"),
     )
     builder.row(
+        InlineKeyboardButton(text="📊 Upscale Demo", callback_data="upscale_info"),
         InlineKeyboardButton(text="☰ Ещё", callback_data="more"),
-        InlineKeyboardButton(text="ℹ️ Памятка", callback_data="legend"),
     )
+    builder.row(InlineKeyboardButton(text="ℹ️ Памятка", callback_data="legend"))
     return builder.as_markup()
 
 
@@ -198,7 +199,7 @@ def render_risk_page() -> str:
         "🛡 <b>МОЙ РИСК</b>",
         "",
         "• Риск на сделку: максимум 1% Equity по стопу.",
-        "• Плечо: не выше 5× и лимита рынка Upscale.",
+        "• Плечо: до 5×, но не выше фактического лимита рынка. При неоднозначном лимите используется самый консервативный cap.",
         "• Размер позиции считается от стопа, не от маржи.",
         "• Стоп и тейк должны прикрепиться при открытии.",
         "",
@@ -213,7 +214,7 @@ def render_settings_page() -> str:
         "",
         "Сигналы: <b>BingX · 15м вход / 1ч тренд</b>",
         "Исполнение: <b>только Upscale Demo</b>",
-        "Риск: <b>1% Equity по стопу</b> · плечо до <b>5×</b>",
+        "Риск: <b>1% Equity по стопу</b> · плечо до <b>5× или лимита рынка</b>",
         "Фильтр качества: <b>85/100+</b> · меньше, но строже.",
         "Счёт и позиции: <b>/upscale_status</b>",
     ])
