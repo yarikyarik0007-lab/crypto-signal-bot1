@@ -1,8 +1,9 @@
+import asyncio
 import os
 import time
 import unittest
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from upscale_execution import (
     UpscaleAPIError,
@@ -10,6 +11,7 @@ from upscale_execution import (
     build_order_plan,
     from_fp9,
     to_fp9,
+    execute_demo_signal,
 )
 
 FP9 = 10**9
@@ -128,3 +130,80 @@ class UpscaleExecutionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UpscaleExecutionPostSubmitTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.account = {
+            "accountId": "11111111-1111-4111-8111-111111111111",
+            "type": "demo", "status": "active", "apiTrading": True,
+            "currentPhase": "active_evaluation", "initialAccountBalance": raw(10000),
+            "maxDailyDrawdown": "5", "maxTotalDrawdown": "10",
+            "maxTrailingTotalDrawdown": None, "antifraudStatus": "normal",
+            "availableMarkets": "crypto",
+        }
+        self.risk = {"currentEquity": raw(10131), "dayStartEquity": raw(10131), "currentBalance": raw(10131)}
+        self.market = {
+            "id": "22222222-2222-4222-8222-222222222222",
+            "config": {"baseAsset": "BTC", "category": "crypto"},
+            "state": {"indexPrice": raw(1000), "blockTimestamp": int(time.time() * 1000), "vpiSpread": raw("0.0001")},
+            "settings": {
+                "fee": raw("0.0005"), "spreadLimit": raw("0.0005"),
+                "maxLeverageByAccount": {"demo": raw(5)},
+                "maxOpenNotionalLong": "0", "maxOpenNotionalShort": "0",
+                "minStopTriggerDistanceRatio": raw("0.001"), "maxPriceSpread": raw("0.01"),
+                "isClosed": False, "isPaused": False, "isCloseOnly": False,
+            },
+            "schedule": {"inPause": False},
+        }
+        self.signal = {"signal_id": 88, "direction": "LONG", "entry_price": 1000, "sl_price": 990, "tp_price": 1020}
+
+    async def test_executed_order_without_trigger_fields_still_checks_child_protection(self):
+        async def fake_api(session, api_key, method, path, body=None, idempotency_key=None):
+            if method == "POST":
+                return {"id": "order-88", "status": "executed"}
+            if path.startswith("/positions/"):
+                return [{"idx": "position-88", "status": "opened", "market": self.market["id"],
+                         "direction": "long", "size": raw(1)}]
+            if path.startswith("/orders/"):
+                return [
+                    {"id": "sl-88", "type": "stop", "status": "active", "positionId": "position-88"},
+                    {"id": "tp-88", "type": "take", "status": "active", "positionId": "position-88"},
+                ]
+            raise AssertionError((method, path))
+
+        with patch.dict(os.environ, {
+            "UPSCALE_DEMO_ACCOUNT_ID": self.account["accountId"],
+            "UPSCALE_AUTO_TRADING_ENABLED": "true",
+        }), patch("upscale_execution._api", new=AsyncMock(side_effect=fake_api)):
+            result = await execute_demo_signal(
+                object(), "usk_test", self.account, self.risk, self.market,
+                self.signal, [], [],
+            )
+        self.assertEqual(result["order"]["status"], "executed")
+
+    async def test_unprotected_pending_order_is_cancelled(self):
+        calls = []
+
+        async def fake_api(session, api_key, method, path, body=None, idempotency_key=None):
+            calls.append((method, path))
+            if method == "POST":
+                return {"id": "pending-88", "status": "active"}
+            if method == "GET" and path.startswith("/positions/"):
+                return []
+            if method == "GET" and path.startswith("/orders/"):
+                return [{"id": "pending-88", "type": "market", "status": "active"}]
+            if method == "DELETE":
+                return None
+            raise AssertionError((method, path))
+
+        with patch.dict(os.environ, {
+            "UPSCALE_DEMO_ACCOUNT_ID": self.account["accountId"],
+            "UPSCALE_AUTO_TRADING_ENABLED": "true",
+        }), patch("upscale_execution._api", new=AsyncMock(side_effect=fake_api)):
+            with self.assertRaisesRegex(UpscaleAPIError, "заявка отменена"):
+                await execute_demo_signal(
+                    object(), "usk_test", self.account, self.risk, self.market,
+                    self.signal, [], [],
+                )
+        self.assertIn(("DELETE", "/orders/pending-88"), calls)
