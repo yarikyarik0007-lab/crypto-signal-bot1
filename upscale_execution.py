@@ -290,8 +290,6 @@ async def execute_demo_signal(session, api_key: str, account: dict, risk: dict,
     order = await _api(session, api_key, "POST", "/orders", payload, plan["idempotencyKey"])
     if not isinstance(order, dict) or order.get("status") in ("canceled_by_error", "canceled", "canceled_by_update"):
         raise UpscaleAPIError("Upscale не принял входящий ордер.")
-    if from_fp9(order.get("stopTriggerPrice")) <= 0 or from_fp9(order.get("takeTriggerPrice")) <= 0:
-        raise UpscaleAPIError("Биржа не подтвердила оба защитных уровня в ответе на вход.")
 
     account_id = str(account["accountId"])
     import asyncio
@@ -301,6 +299,8 @@ async def execute_demo_signal(session, api_key: str, account: dict, risk: dict,
     )
     if not isinstance(positions, list) or not isinstance(active_orders, list):
         raise UpscaleAPIError("Не удалось сверить открытые позиции и защитные ордера.")
+
+    order_id = str(order.get("id") or "")
     if order.get("status") == "executed":
         position = next((p for p in positions
                          if str(p.get("market")) == str(market["id"])
@@ -311,7 +311,7 @@ async def execute_demo_signal(session, api_key: str, account: dict, risk: dict,
         position_id = str(position.get("idx") or "")
         children = [o for o in active_orders
                     if str(o.get("positionId") or "") == position_id
-                    or str(o.get("parentOrderId") or "") == str(order.get("id"))]
+                    or (order_id and str(o.get("parentOrderId") or "") == order_id)]
         has_stop = any(o.get("type") == "stop" and o.get("status") == "active" for o in children)
         has_take = any(o.get("type") == "take" and o.get("status") == "active" for o in children)
         if not (has_stop and has_take):
@@ -324,11 +324,35 @@ async def execute_demo_signal(session, api_key: str, account: dict, risk: dict,
                     "positionId": position_id,
                     "amount": str(position["size"]),
                     "triggerPrice": "0",
-                }, str(uuid.uuid5(uuid.NAMESPACE_URL, "upscale-demo-emergency-close:" + str(order.get("id")))))
+                }, str(uuid.uuid5(uuid.NAMESPACE_URL, "upscale-demo-emergency-close:" + (order_id or position_id))))
             except Exception as close_error:
                 raise UpscaleAPIError(
                     "КРИТИЧНО: не подтверждены SL/TP, аварийное закрытие также не подтверждено. "
                     "Немедленно проверь позицию в Upscale: " + str(close_error)[:120]
                 ) from None
             raise UpscaleAPIError("Не подтверждены оба защитных ордера; отправлено аварийное закрытие позиции.")
+    elif order.get("status") == "active":
+        # A pending entry must retain both attached protection prices. If not,
+        # cancel it immediately rather than leave an unprotected future fill.
+        pending = next((o for o in active_orders if order_id and str(o.get("id") or "") == order_id), None)
+        stop_raw = (pending or order).get("stopTriggerPrice")
+        take_raw = (pending or order).get("takeTriggerPrice")
+        try:
+            protected = from_fp9(stop_raw) > 0 and from_fp9(take_raw) > 0
+        except UpscaleAPIError:
+            protected = False
+        if not protected:
+            if not order_id:
+                raise UpscaleAPIError(
+                    "КРИТИЧНО: ожидающая заявка без подтверждённых SL/TP и без ID для отмены. "
+                    "Немедленно проверь активные ордера в Upscale."
+                )
+            try:
+                await _api(session, api_key, "DELETE", "/orders/" + order_id)
+            except Exception as cancel_error:
+                raise UpscaleAPIError(
+                    "КРИТИЧНО: SL/TP ожидающей заявки не подтверждены, отмена не подтверждена. "
+                    "Немедленно проверь ордер в Upscale: " + str(cancel_error)[:120]
+                ) from None
+            raise UpscaleAPIError("SL/TP ожидающей заявки не подтверждены; заявка отменена.")
     return {"order": order, "plan": plan, "positions": positions, "activeOrders": active_orders}
