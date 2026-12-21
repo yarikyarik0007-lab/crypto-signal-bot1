@@ -39,6 +39,7 @@ class UpscaleRulesDisplayTests(unittest.TestCase):
             "maxPeriodDailyEquityDelta": raw(250),
             "maxPeriodDailyEquityDeltaAt": "2026-12-20T00:00:00Z",
         }))
+        self.assertIn("Торговых дней в периоде: 3", text)
         self.assertIn("Правило 30%", text)
         self.assertIn("25.0%", text)
         self.assertIn("30.0%", text)
