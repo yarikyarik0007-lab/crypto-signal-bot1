@@ -24,6 +24,7 @@ from signal_chart import render_signal_chart
 from terminal_ui import (render_terminal_home, terminal_home_keyboard, render_market,
                           market_keyboard, section_keyboard, render_risk_page, render_settings_page,
                           render_coin_overview, render_technical_details)
+from upscale_readonly import fetch_demo_accounts, format_demo_accounts
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
@@ -4217,6 +4218,31 @@ async def cmd_dbindexes(message: Message):
     except Exception:
         logging.exception("/dbindexes failed")
         await message.answer("❌ Не удалось прочитать индексы. Подробности — в логах Render.")
+
+
+@router.message(Command("upscale"))
+async def cmd_upscale(message: Message):
+    """Read-only Upscale account check. This handler has no order-writing calls."""
+    if not message.from_user or not ADMIN_USER_ID or str(message.from_user.id) != ADMIN_USER_ID:
+        await message.answer("⛔ Команда доступна только администратору.")
+        return
+
+    api_key = os.getenv("UPSCALE_API_KEY", "").strip()
+    if not api_key:
+        await message.answer("UPSCALE_API_KEY не задан в Render Environment.")
+        return
+    if _SESSION is None:
+        await message.answer("HTTP-сессия ещё не готова. Попробуй через несколько секунд.")
+        return
+
+    status = await message.answer("Проверяю Upscale Demo…")
+    try:
+        accounts = await fetch_demo_accounts(_SESSION, api_key)
+        await status.edit_text(format_demo_accounts(accounts))
+    except Exception as exc:
+        # The client raises sanitized errors and never includes request headers or the API key.
+        logging.warning("Upscale read-only check failed: %s", exc)
+        await status.edit_text(f"Upscale: {html.escape(str(exc))}")
 
 
 async def main():
