@@ -55,7 +55,7 @@ def format_signal_funnel(rows) -> str:
 
     total = sum(results.values())
     created = results["SIGNAL_CREATED"]
-    found = results["SIGNAL_FOUND"]
+    found = results["SIGNAL_FOUND"] + results["SIGNAL_CREATED"] + quality + news
     filtered = results["FILTERED"]
     quality = results["QUALITY_GATE_BLOCK"]
     news = results["NEWS_BLOCK"]
