@@ -1513,12 +1513,26 @@ def split_trades_by_time(trades: list[dict], in_sample_ratio: float = 0.75) -> t
     return is_trades, oos_trades
 
 
+# Market quotes refresh every 5 minutes, while setup scoring runs every
+# 15 minutes. Keep the last scored status when replacing quote fields so a
+# routine price refresh cannot reset every coin to NONE between score passes.
+_MARKET_STATUS_FIELDS = (
+    "status", "score", "direction", "score_items", "near_level", "level",
+    "trend_15m", "active_signal", "signal_entry", "signal_sl", "signal_tp",
+    "news_risk", "news_headlines",
+)
+
+
 async def refresh_all_market_data():
     results = await asyncio.gather(*(fetch_coin_data(c) for c in COINS), return_exceptions=True)
     for coin, result in zip(COINS, results):
         if isinstance(result, Exception):
             logging.warning(f"Failed to refresh {coin}: {result}")
             continue
+        previous = _MARKET_CACHE.get(coin, {})
+        for field in _MARKET_STATUS_FIELDS:
+            if field in previous:
+                result[field] = previous[field]
         _MARKET_CACHE[coin] = result
 
 
