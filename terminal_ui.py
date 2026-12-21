@@ -45,7 +45,7 @@ def render_terminal_home(states: dict) -> str:
     online = sum(bool(s.get("ok")) for s in values)
 
     groups = [
-        ("🟢", "СИГНАЛ", ("LONG", "SHORT")),
+        ("🟢", "СИГНАЛ LONG/SHORT", ("LONG", "SHORT")),
         ("🟡", "ЖДЁМ", ("WAIT",)),
         ("🔵", "УРОВЕНЬ", ("INTEREST_ZONE",)),
         ("🟠", "СЛЕЖУ", ("WATCH",)),
@@ -93,7 +93,7 @@ def terminal_home_keyboard(states: dict) -> InlineKeyboardMarkup:
 
 def render_market(states: dict) -> str:
     groups = [
-        ("🟢 <b>СИГНАЛЫ</b>", ("LONG", "SHORT")),
+        ("🟢 <b>СИГНАЛЫ · LONG/SHORT</b>", ("LONG", "SHORT")),
         ("🟡 <b>ЖДЁМ ПОДТВЕРЖДЕНИЕ</b>", ("WAIT",)),
         ("🔵 <b>УРОВЕНЬ РЯДОМ</b>", ("INTEREST_ZONE",)),
         ("🟠 <b>НАБЛЮДЕНИЕ</b>", ("WATCH",)),
