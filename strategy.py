@@ -1,5 +1,5 @@
 """Скальп 15м (лонг и шорт), тренд 1ч. Запуск: python strategy.py"""
-import asyncio, datetime, logging, os, time
+import asyncio, datetime, json, logging, os, time
 
 from news_filter import fetch_coin_news
 
@@ -36,12 +36,55 @@ def apply(g):
             async with g["_DB_POOL"].acquire() as conn:
                 await conn.execute("ALTER TABLE signals ADD COLUMN IF NOT EXISTS score SMALLINT")
                 await conn.execute("CREATE INDEX IF NOT EXISTS idx_signals_live_score ON signals (score) WHERE source = 'live'")
+                await conn.execute("""
+                    CREATE TABLE IF NOT EXISTS strategy_scan_diagnostics (
+                        candle_open TIMESTAMPTZ NOT NULL,
+                        coin TEXT NOT NULL,
+                        result TEXT NOT NULL,
+                        details JSONB NOT NULL DEFAULT '{}'::jsonb,
+                        score SMALLINT,
+                        ready BOOLEAN,
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                        PRIMARY KEY (candle_open, coin)
+                    )
+                """)
+                await conn.execute("""
+                    CREATE INDEX IF NOT EXISTS idx_strategy_scan_diagnostics_updated
+                    ON strategy_scan_diagnostics (updated_at DESC)
+                """)
             score_schema_ready = True
             logging.info("Signal score schema is ready")
         except Exception:
             logging.exception("Could not prepare signal score schema; scoring remains display-only")
         return score_schema_ready
 
+
+    async def save_scan_diagnostic(coin, candle_ms, result, details=None, score_data=None):
+        """Persist one read-only scan outcome; diagnostics must never block a trade."""
+        pool = g.get("_DB_POOL")
+        if pool is None:
+            return
+        try:
+            candle_open = datetime.datetime.fromtimestamp(candle_ms / 1000, tz=datetime.timezone.utc)
+            details_json = json.dumps(details or {}, ensure_ascii=False, default=str)
+            await pool.execute(
+                """
+                INSERT INTO strategy_scan_diagnostics
+                    (candle_open, coin, result, details, score, ready, updated_at)
+                VALUES ($1, $2, $3, $4::jsonb, $5, $6, NOW())
+                ON CONFLICT (candle_open, coin) DO UPDATE SET
+                    result = EXCLUDED.result,
+                    details = EXCLUDED.details,
+                    score = EXCLUDED.score,
+                    ready = EXCLUDED.ready,
+                    updated_at = NOW()
+                """,
+                candle_open, str(coin), str(result), details_json,
+                int(score_data["score"]) if score_data and score_data.get("score") is not None else None,
+                bool(score_data["ready"]) if score_data and score_data.get("ready") is not None else None,
+            )
+        except Exception:
+            logging.exception("Could not persist scan diagnostic: coin=%s candle=%s", coin, candle_ms)
 
     def hours(k):
         out = {}
@@ -280,8 +323,10 @@ def apply(g):
                     continue
                 diagnostics = {}
                 sig = await asyncio.to_thread(evaluate, k[-400:], diagnostics)
+                scan_result = "SIGNAL_FOUND" if sig else "FILTERED"
                 logging.info("Scalp diagnostic: coin=%s candle=%s result=%s details=%s",
-                             coin, last_open, "SIGNAL_FOUND" if sig else "FILTERED", diagnostics)
+                             coin, last_open, scan_result, diagnostics)
+                await save_scan_diagnostic(coin, last_open, scan_result, diagnostics, score_data)
                 if sig:
                     # High-conviction mode: require >=85/100 and all mandatory
                     # trend/level/volume/ATR conditions before a live signal.
@@ -289,6 +334,10 @@ def apply(g):
                         logging.info(
                             "Scalp diagnostic: coin=%s candle=%s result=quality_gate_block score=%s ready=%s",
                             coin, last_open, score_data.get("score"), score_data.get("ready")
+                        )
+                        await save_scan_diagnostic(
+                            coin, last_open, "QUALITY_GATE_BLOCK",
+                            {"reason": "score_below_85_or_not_ready"}, score_data,
                         )
                         cache["status"] = "WAIT" if score_data.get("score", 0) >= 70 else cache.get("status", "WATCH")
                         continue
@@ -303,6 +352,10 @@ def apply(g):
                             "Signal blocked by fresh high-impact news: coin=%s headlines=%s",
                             coin, [item.get("title") for item in news_context.get("headlines", [])],
                         )
+                        await save_scan_diagnostic(
+                            coin, last_open, "NEWS_BLOCK",
+                            {"reason": "fresh_high_impact_news"}, score_data,
+                        )
                         continue
                     sig["news_context"] = news_context
                     sig["coin"] = coin
@@ -313,6 +366,10 @@ def apply(g):
                     sig["chart_candles"] = k[-80:]
                     signal_id = await g["save_live_signal"](sig)
                     if signal_id > 0:
+                        await save_scan_diagnostic(
+                            coin, last_open, "SIGNAL_CREATED",
+                            {"signal_id": signal_id, "direction": sig["direction"]}, score_data,
+                        )
                         sig["signal_id"] = signal_id
                         if os.getenv("UPSCALE_AUTO_TRADING_ENABLED", "").lower() in ("1", "true", "yes"):
                             try:
