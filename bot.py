@@ -997,7 +997,8 @@ async def notify_signal_expired(sig: dict) -> bool:
             await bot.session.close()
         return True
     except Exception:
-        logging.exception("Could not send expired signal notice for %s", coin)        return False
+        logging.exception("Could not send expired signal notice for %s", coin)
+        return False
 
 
 async def outbox_worker() -> None:
@@ -2995,7 +2996,8 @@ async def handle_signal_journal_reply(message: Message):
                         SET decision = 'ENTERED', actual_entry_price = $1,
                             capital_at_entry = $2, market_at_entry = $3, updated_at = NOW()
                         WHERE signal_id = $4 AND user_id = $5
-                    """, price, capital_at_entry, market_at_entry, signal_id, int(message.from_user.id))                elif kind == "NOTE":
+                    """, price, capital_at_entry, market_at_entry, signal_id, int(message.from_user.id))
+                elif kind == "NOTE":
                     await conn.execute("""
                         INSERT INTO signal_user_notes (signal_id, user_id, note)
                         VALUES ($1, $2, $3)
@@ -3994,7 +3996,8 @@ async def init_database() -> None:
                 ALTER TABLE signals
                 ADD COLUMN IF NOT EXISTS exit_reason TEXT
             """)
-            await conn.execute("""                ALTER TABLE signals
+            await conn.execute("""
+                ALTER TABLE signals
                 ADD COLUMN IF NOT EXISTS exit_price DOUBLE PRECISION
             """)
             await conn.execute("""
