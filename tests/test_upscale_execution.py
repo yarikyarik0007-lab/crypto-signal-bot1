@@ -32,6 +32,7 @@ class UpscaleExecutionTests(unittest.TestCase):
             "maxTotalDrawdown": "10",
             "maxTrailingTotalDrawdown": None,
             "antifraudStatus": "normal",
+            "availableMarkets": "crypto",
         }
         self.risk = {
             "currentEquity": raw(10131),
@@ -40,8 +41,8 @@ class UpscaleExecutionTests(unittest.TestCase):
         }
         self.market = {
             "id": "22222222-2222-4222-8222-222222222222",
-            "config": {"baseAsset": "BTC"},
-            "state": {"indexPrice": raw(1000), "blockTimestamp": int(time.time() * 1000)},
+            "config": {"baseAsset": "BTC", "category": "crypto"},
+            "state": {"indexPrice": raw(1000), "blockTimestamp": int(time.time() * 1000), "vpiSpread": raw("0.0001")},
             "settings": {
                 "fee": raw("0.0005"),
                 "spreadLimit": raw("0.0005"),
@@ -49,6 +50,7 @@ class UpscaleExecutionTests(unittest.TestCase):
                 "maxOpenNotionalLong": "0",
                 "maxOpenNotionalShort": "0",
                 "minStopTriggerDistanceRatio": raw("0.001"),
+                "maxPriceSpread": raw("0.01"),
                 "isClosed": False,
                 "isPaused": False,
                 "isCloseOnly": False,
