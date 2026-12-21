@@ -24,7 +24,7 @@ from signal_chart import render_signal_chart
 from terminal_ui import (render_terminal_home, terminal_home_keyboard, render_market,
                           market_keyboard, section_keyboard, render_risk_page, render_settings_page,
                           render_coin_overview, render_technical_details)
-from upscale_readonly import fetch_demo_accounts, format_demo_accounts
+from upscale_readonly import (fetch_demo_accounts, format_demo_accounts, fetch_demo_terminal, format_demo_terminal)
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
@@ -1997,7 +1997,6 @@ def _render_stats_section(title: str, stats: dict, recent: list[dict], live: boo
         worst = min(by_coin, key=lambda row: float(row.get("total_r") or 0))
         lines.append(f"🏆 Лучшая монета: <b>{best['coin']} ({_format_r(float(best['total_r']))})</b>")
         lines.append(f"📉 Худшая монета: <b>{worst['coin']} ({_format_r(float(worst['total_r']))})</b>")
-
     if recent:
         lines.append("")
         lines.append("<b>Последние сделки:</b>")
@@ -4245,6 +4244,29 @@ async def cmd_upscale(message: Message):
         await status.edit_text(f"Upscale: {html.escape(str(exc))}")
 
 
+@router.message(Command("upscale_status"))
+async def cmd_upscale_status(message: Message):
+    """Read-only Demo terminal: markets, risk, active positions and orders."""
+    if not message.from_user or not ADMIN_USER_ID or str(message.from_user.id) != ADMIN_USER_ID:
+        await message.answer("⛔ Команда доступна только администратору.")
+        return
+    api_key = os.getenv("UPSCALE_API_KEY", "").strip()
+    if not api_key:
+        await message.answer("UPSCALE_API_KEY не задан в Render Environment.")
+        return
+    if _SESSION is None:
+        await message.answer("HTTP-сессия ещё не готова. Попробуй через несколько секунд.")
+        return
+    status = await message.answer("Загружаю рынки, риск, позиции и ордера Upscale…")
+    try:
+        snapshot = await fetch_demo_terminal(_SESSION, api_key)
+        output = format_demo_terminal(snapshot)
+        await status.edit_text(output[:3900])
+    except Exception as exc:
+        logging.warning("Upscale read-only terminal failed: %s", exc)
+        await status.edit_text(f"Upscale: {html.escape(str(exc))}")
+
+
 async def main():
     global _SESSION, _BOT
 
@@ -4275,4 +4297,3 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-
