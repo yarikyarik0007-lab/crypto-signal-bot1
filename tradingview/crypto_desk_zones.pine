@@ -1,0 +1,56 @@
+//@version=6
+indicator("CRYPTO DESK ZONES", overlay=true, max_lines_count=20, max_labels_count=20)
+
+// Вставь уровни из карточки сигнала бота в настройки индикатора.
+// Индикатор не отправляет ордера и не подключается к бирже.
+direction = input.string("LONG", "Направление", options=["LONG", "SHORT"])
+entry = input.float(0.0, "Вход", minval=0.0, step=0.0001)
+stop = input.float(0.0, "Stop Loss", minval=0.0, step=0.0001)
+take = input.float(0.0, "Take Profit", minval=0.0, step=0.0001)
+support = input.float(0.0, "Поддержка / ретест", minval=0.0, step=0.0001)
+resistance = input.float(0.0, "Сопротивление", minval=0.0, step=0.0001)
+swingHigh = input.float(0.0, "Fibonacci: максимум", minval=0.0, step=0.0001)
+swingLow = input.float(0.0, "Fibonacci: минимум", minval=0.0, step=0.0001)
+zonePct = input.float(0.25, "Ширина зоны (%)", minval=0.01, maxval=3.0, step=0.05)
+showFib = input.bool(true, "Показывать Fibonacci 0.5 / 0.618 / 0.786")
+showSR = input.bool(true, "Показывать поддержку и сопротивление")
+
+validRange = swingHigh > swingLow and swingLow > 0
+span = validRange ? swingHigh - swingLow : na
+fib50 = validRange ? (direction == "LONG" ? swingHigh - span * 0.5 : swingLow + span * 0.5) : na
+fib618 = validRange ? (direction == "LONG" ? swingHigh - span * 0.618 : swingLow + span * 0.618) : na
+fib786 = validRange ? (direction == "LONG" ? swingHigh - span * 0.786 : swingLow + span * 0.786) : na
+
+pEntry = plot(entry > 0 ? entry : na, "ENTRY", color=color.new(color.aqua, 0), linewidth=2, style=plot.style_line)
+pStop = plot(stop > 0 ? stop : na, "STOP LOSS", color=color.new(color.red, 0), linewidth=2, style=plot.style_line)
+pTake = plot(take > 0 ? take : na, "TAKE PROFIT", color=color.new(color.lime, 0), linewidth=2, style=plot.style_line)
+fill(pEntry, pStop, color=color.new(color.red, 91), title="Risk zone")
+fill(pEntry, pTake, color=color.new(color.green, 92), title="Reward zone")
+
+pSupport = plot(showSR and support > 0 ? support : na, "SUPPORT / RETEST", color=color.new(color.blue, 0), linewidth=2, style=plot.style_stepline)
+pResistance = plot(showSR and resistance > 0 ? resistance : na, "RESISTANCE", color=color.new(color.orange, 0), linewidth=2, style=plot.style_stepline)
+supportTop = support > 0 ? support * (1 + zonePct / 100) : na
+supportBottom = support > 0 ? support * (1 - zonePct / 100) : na
+resistanceTop = resistance > 0 ? resistance * (1 + zonePct / 100) : na
+resistanceBottom = resistance > 0 ? resistance * (1 - zonePct / 100) : na
+pST = plot(showSR ? supportTop : na, "Support zone top", color=color.new(color.blue, 100))
+pSB = plot(showSR ? supportBottom : na, "Support zone bottom", color=color.new(color.blue, 100))
+pRT = plot(showSR ? resistanceTop : na, "Resistance zone top", color=color.new(color.orange, 100))
+pRB = plot(showSR ? resistanceBottom : na, "Resistance zone bottom", color=color.new(color.orange, 100))
+fill(pST, pSB, color=color.new(color.blue, 88), title="Support zone")
+fill(pRT, pRB, color=color.new(color.orange, 88), title="Resistance zone")
+
+plot(showFib ? fib50 : na, "Fib 0.5", color=color.new(color.yellow, 15), linewidth=1)
+plot(showFib ? fib618 : na, "Fib 0.618", color=color.new(color.fuchsia, 10), linewidth=2)
+plot(showFib ? fib786 : na, "Fib 0.786", color=color.new(color.purple, 15), linewidth=1)
+
+var table panel = table.new(position.top_right, 2, 4, border_width=1)
+if barstate.islast
+    table.cell(panel, 0, 0, "CRYPTO DESK", text_color=color.white, bgcolor=color.new(color.black, 0))
+    table.cell(panel, 1, 0, direction, text_color=color.white, bgcolor=direction == "LONG" ? color.new(color.green, 20) : color.new(color.red, 20))
+    table.cell(panel, 0, 1, "ENTRY", text_color=color.aqua)
+    table.cell(panel, 1, 1, entry > 0 ? str.tostring(entry, format.mintick) : "—")
+    table.cell(panel, 0, 2, "SL / TP", text_color=color.white)
+    table.cell(panel, 1, 2, (stop > 0 ? str.tostring(stop, format.mintick) : "—") + " / " + (take > 0 ? str.tostring(take, format.mintick) : "—"))
+    table.cell(panel, 0, 3, "TIMEFRAME", text_color=color.silver)
+    table.cell(panel, 1, 3, timeframe.period, text_color=color.silver)
