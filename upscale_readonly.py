@@ -255,6 +255,9 @@ def build_demo_order_preview(account: dict, market: dict, direction: str,
     """Validate a proposed order and return a preview only; never submits an order."""
     if str(account.get("type", "")).lower() != "demo" or str(account.get("status", "")).lower() != "active":
         raise UpscaleAPIError("Запрещено: выбранный счёт не является активным Demo.")
+    allowlisted_id = os.getenv("UPSCALE_DEMO_ACCOUNT_ID", "").strip()
+    if not allowlisted_id or str(account.get("accountId")) != allowlisted_id:
+        raise UpscaleAPIError("Запрещено: задай точный UPSCALE_DEMO_ACCOUNT_ID для Demo-счёта.")
     if not account.get("apiTrading"):
         raise UpscaleAPIError("Запрещено: API Trading выключен на выбранном Demo.")
     if not account.get("accountId") or not market.get("id"):
