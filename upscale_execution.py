@@ -1,0 +1,221 @@
+"""Fail-closed Upscale Demo execution client.
+
+Order placement is disabled unless UPSCALE_AUTO_TRADING_ENABLED=true and the exact
+UPSCALE_DEMO_ACCOUNT_ID is configured. All numeric API values use Decimal/fp9.
+"""
+from __future__ import annotations
+
+import os
+import uuid
+from decimal import Decimal, ROUND_DOWN, InvalidOperation
+
+from upscale_readonly import BASE_URL, FP9, WATCH_ASSETS, UpscaleAPIError, _unwrap
+
+RISK_FRACTION = Decimal("0.01")
+MAX_LEVERAGE = Decimal("5")
+MAX_POSITIONS = 2
+INTERNAL_DAILY_DD = Decimal("0.02")
+INTERNAL_TOTAL_DD = Decimal("0.05")
+COST_BUFFER_RATE = Decimal("0.0015")
+MIN_FREE_BALANCE_BUFFER = Decimal("0.10")
+
+
+def from_fp9(raw) -> Decimal:
+    if raw is None:
+        raise UpscaleAPIError("Не хватает обязательного числового поля Upscale.")
+    try:
+        value = Decimal(str(raw)) / FP9
+    except (InvalidOperation, TypeError, ValueError):
+        raise UpscaleAPIError("Upscale вернул некорректное fp9-значение.") from None
+    if not value.is_finite():
+        raise UpscaleAPIError("Upscale вернул нечисловое значение.")
+    return value
+
+
+def to_fp9(value: Decimal) -> str:
+    if not value.is_finite():
+        raise UpscaleAPIError("Нельзя отправить нечисловое значение.")
+    return str(int((value * FP9).to_integral_value(rounding=ROUND_DOWN)))
+
+
+def _decimal(value, label):
+    try:
+        result = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise UpscaleAPIError(f"Некорректное значение: {label}.") from None
+    if not result.is_finite():
+        raise UpscaleAPIError(f"Некорректное значение: {label}.")
+    return result
+
+
+def assess_account_risk(account: dict, risk: dict, projected_loss: Decimal) -> dict:
+    """Apply conservative internal limits and the exact limits returned by Upscale."""
+    if account.get("type") != "demo" or account.get("status") != "active" or not account.get("apiTrading"):
+        raise UpscaleAPIError("Торговля разрешена только на активном Demo с включённым API Trading.")
+    if account.get("antifraudStatus") not in (None, "normal", "test_account"):
+        raise UpscaleAPIError("Upscale пометил аккаунт для проверки; новые входы заблокированы.")
+
+    equity = from_fp9(risk.get("currentEquity"))
+    day_start = from_fp9(risk.get("dayStartEquity"))
+    initial = from_fp9(account.get("initialAccountBalance"))
+    if min(equity, day_start, initial) <= 0 or projected_loss <= 0:
+        raise UpscaleAPIError("Снимок Equity или начальный баланс некорректен.")
+
+    daily_limit_pct = _decimal(account.get("maxDailyDrawdown"), "maxDailyDrawdown")
+    total_limit_pct = _decimal(account.get("maxTotalDrawdown"), "maxTotalDrawdown")
+    trailing_limit_pct = _decimal(account.get("maxTrailingTotalDrawdown"), "maxTrailingTotalDrawdown")
+    if daily_limit_pct <= 0 or (total_limit_pct <= 0 and trailing_limit_pct <= 0):
+        raise UpscaleAPIError("Не удалось определить официальные лимиты просадки этой фазы.")
+
+    official_daily = day_start * daily_limit_pct / 100
+    internal_daily = day_start * INTERNAL_DAILY_DD
+    daily_cap = min(official_daily * Decimal("0.50"), internal_daily)
+    daily_used = max(Decimal("0"), day_start - equity)
+    if daily_used + projected_loss > daily_cap:
+        raise UpscaleAPIError("Вход заблокирован: исчерпан внутренний дневной лимит риска.")
+
+    total_used = max(Decimal("0"), initial - equity)
+    if total_limit_pct > 0:
+        total_cap = initial * total_limit_pct / 100
+    else:
+        max_equity = from_fp9(risk.get("maxEquity"))
+        total_cap = max_equity * trailing_limit_pct / 100
+    total_cap = min(total_cap * Decimal("0.50"), initial * INTERNAL_TOTAL_DD)
+    if total_used + projected_loss > total_cap:
+        raise UpscaleAPIError("Вход заблокирован: недостаточный запас до общей просадки.")
+
+    consistency_applies = bool(risk.get("consistencyRuleApplies"))
+    consistency_met = risk.get("consistencyRuleMet")
+    return {
+        "equity": equity,
+        "daily_headroom": daily_cap - daily_used,
+        "total_headroom": total_cap - total_used,
+        "consistency_applies": consistency_applies,
+        "consistency_met": consistency_met,
+    }
+
+
+def build_order_plan(account: dict, risk: dict, market: dict, signal: dict,
+                     positions: list, orders: list) -> dict:
+    """Create a risk-sized market order payload; no network writes occur here."""
+    if str(account.get("type", "")).lower() != "demo":
+        raise UpscaleAPIError("Реальный счёт запрещён.")
+    allowlisted = os.getenv("UPSCALE_DEMO_ACCOUNT_ID", "").strip()
+    if not allowlisted or str(account.get("accountId")) != allowlisted:
+        raise UpscaleAPIError("Точный UPSCALE_DEMO_ACCOUNT_ID не совпадает; вход запрещён.")
+    if account.get("status") != "active" or not account.get("apiTrading"):
+        raise UpscaleAPIError("Demo неактивен или API Trading выключен.")
+    if account.get("currentPhase") not in ("active_evaluation", "active_verification", "funded"):
+        raise UpscaleAPIError("Фаза аккаунта не допускает новые сделки.")
+    if len(positions) >= MAX_POSITIONS:
+        raise UpscaleAPIError("Достигнут лимит двух одновременных позиций.")
+    if any(str(p.get("market")) == str(market.get("id")) for p in positions):
+        raise UpscaleAPIError("По этой монете уже есть открытая позиция.")
+    if any(str(o.get("market")) == str(market.get("id")) and o.get("type") in ("market", "limit", "stop_market", "stop_limit") for o in orders):
+        raise UpscaleAPIError("По этой монете уже есть активный входящий ордер.")
+
+    config = market.get("config") or {}
+    settings = market.get("settings") or {}
+    asset = str(config.get("baseAsset", "")).upper()
+    if asset not in WATCH_ASSETS or asset not in ("BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "AVAX", "LINK", "SUI", "ZEC"):
+        raise UpscaleAPIError("Актив не входит в разрешённый список.")
+    if settings.get("isClosed") or settings.get("isPaused") or settings.get("isCloseOnly"):
+        raise UpscaleAPIError("Рынок закрыт, приостановлен или разрешает только закрытие.")
+
+    direction = str(signal.get("direction", "")).upper()
+    if direction not in ("LONG", "SHORT"):
+        raise UpscaleAPIError("Направление сигнала не распознано.")
+    entry = _decimal(signal.get("entry_price"), "entry")
+    stop = _decimal(signal.get("sl_price"), "stop")
+    take = _decimal(signal.get("tp_price"), "take")
+    price = from_fp9((market.get("state") or {}).get("indexPrice"))
+    if min(entry, stop, take, price) <= 0:
+        raise UpscaleAPIError("Цена входа/стопа/тейка должна быть положительной.")
+    # Do not chase: current exchange index must remain within 0.15% of signal entry.
+    if abs(price - entry) / entry > Decimal("0.0015"):
+        raise UpscaleAPIError("Цена ушла от сигнала более чем на 0,15%; вход пропущен.")
+    if direction == "LONG" and not stop < price < take:
+        raise UpscaleAPIError("Для LONG требуется Stop < цена < Take.")
+    if direction == "SHORT" and not take < price < stop:
+        raise UpscaleAPIError("Для SHORT требуется Take < цена < Stop.")
+
+    leverage_map = (settings.get("maxLeverageByAccount") or {})
+    account_leverage = _decimal(leverage_map.get(str(account.get("accountId"))), "maxLeverageByAccount")
+    leverage = min(MAX_LEVERAGE, account_leverage)
+    min_leverage_map = (settings.get("minLeverageByAccount") or {})
+    min_leverage = _decimal(min_leverage_map.get(str(account.get("accountId")), "1"), "minLeverageByAccount")
+    if leverage < min_leverage or leverage < 1:
+        raise UpscaleAPIError("Рынок не поддерживает допустимое плечо.")
+    if not signal.get("signal_id"):
+        raise UpscaleAPIError("Нет стабильного ID сигнала для защиты от повторного ордера.")
+
+    equity = from_fp9((risk or {}).get("currentEquity"))
+    risk_budget = equity * RISK_FRACTION
+    distance = abs(price - stop)
+    # Reserve 0.15% of entry notional for round-trip costs/slippage, on top of stop distance.
+    per_unit_risk = distance + price * COST_BUFFER_RATE
+    quantity = risk_budget / per_unit_risk
+    notional = quantity * price
+    margin = notional / leverage
+    free_balance = from_fp9((risk or {}).get("freeBalance")) if risk.get("freeBalance") is not None else None
+    if free_balance is not None and margin > free_balance * (Decimal("1") - MIN_FREE_BALANCE_BUFFER):
+        raise UpscaleAPIError("Недостаточно свободного баланса с резервом 10%.")
+    projected_loss = quantity * distance + quantity * price * COST_BUFFER_RATE
+    risk_check = assess_account_risk(account, risk, projected_loss)
+    if projected_loss > risk_budget:
+        raise UpscaleAPIError("Расчётный риск превышает 1% Equity.")
+
+    return {
+        "accountId": str(account["accountId"]),
+        "marketId": str(market["id"]),
+        "type": "market",
+        "direction": direction.lower(),
+        "amount": to_fp9(margin),
+        "leverage": to_fp9(leverage),
+        "expectedAmount": to_fp9(quantity),
+        "stopTriggerPrice": to_fp9(stop),
+        "takeTriggerPrice": to_fp9(take),
+        "asset": asset,
+        "entryPrice": str(price),
+        "stopPrice": str(stop),
+        "takePrice": str(take),
+        "quantity": str(quantity),
+        "notional": str(notional),
+        "margin": str(margin),
+        "riskUsd": str(projected_loss),
+        "riskPct": str(projected_loss / equity * 100),
+        "leverageValue": str(leverage),
+        "riskCheck": risk_check,
+        "idempotencyKey": str(uuid.uuid5(uuid.NAMESPACE_URL, f"upscale-demo-signal:{signal['signal_id']}")),
+    }
+
+
+async def _api(session, api_key, method, path, body=None, idempotency_key=None):
+    headers = {"Accept": "application/json", "Authorization": f"Bearer {api_key}"}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    if idempotency_key:
+        headers["x-idempotency-key"] = idempotency_key
+    async with session.request(method, f"{BASE_URL}{path}", json=body, headers=headers) as response:
+        payload = None if response.status == 204 else await response.json(content_type=None)
+        if response.status < 200 or response.status >= 300:
+            code = payload.get("error", "request_failed") if isinstance(payload, dict) else "request_failed"
+            raise UpscaleAPIError(f"Upscale {method} отклонён ({response.status}: {str(code)[:80]}).")
+        return _unwrap(payload)
+
+
+async def execute_demo_signal(session, api_key: str, account: dict, risk: dict,
+                              market: dict, signal: dict, positions: list, orders: list) -> dict:
+    """Submit one protected Demo entry only when explicitly enabled in environment."""
+    if os.getenv("UPSCALE_AUTO_TRADING_ENABLED", "").lower() not in ("1", "true", "yes"):
+        raise UpscaleAPIError("Автоисполнение выключено: UPSCALE_AUTO_TRADING_ENABLED не включён.")
+    if not api_key or not api_key.startswith("usk_"):
+        raise UpscaleAPIError("Нет корректного UPSCALE_API_KEY.")
+    plan = build_order_plan(account, risk, market, signal, positions, orders)
+    payload = {key: plan[key] for key in (
+        "accountId", "marketId", "type", "direction", "amount", "leverage",
+        "expectedAmount", "stopTriggerPrice", "takeTriggerPrice"
+    )}
+    order = await _api(session, api_key, "POST", "/orders", payload, plan["idempotencyKey"])
+    # The order response may be queued; the caller must reconcile positions and attached orders.
+    return {"order": order, "plan": plan}
