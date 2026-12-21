@@ -22,6 +22,7 @@ from tradingview import tradingview_chart_url
 from trade_journal import calculate_realized_r, parse_positive_price, calculate_realized_pnl, classify_trade_price_state, format_journal_outcome
 from risk_manager import calculate_position_plan, calculate_reward_targets
 from signal_chart import render_signal_chart
+from strategy_diagnostics import format_signal_funnel
 from terminal_ui import (render_terminal_home, terminal_home_keyboard, render_market,
                           market_keyboard, section_keyboard, render_risk_page, render_settings_page,
                           render_coin_overview, render_technical_details)
@@ -4487,6 +4488,38 @@ async def cmd_auto_status(message: Message):
         f"Переменная Render: <b>{'включена' if enabled else 'выключена'}</b>\n\n"
         "Остановка блокирует только новые входы; открытые позиции не закрываются."
     )
+
+
+@router.message(Command("signal_funnel"))
+async def cmd_signal_funnel(message: Message):
+    """Admin-only 24h view of strategy scan rejections and created signals."""
+    if not message.from_user or not ADMIN_USER_ID or str(message.from_user.id) != ADMIN_USER_ID:
+        await message.answer("⛔ Команда доступна только администратору.")
+        return
+    if message.chat.type != "private":
+        await message.answer("Открой личный чат с ботом и повтори /signal_funnel.")
+        return
+    if _DB_POOL is None:
+        await message.answer("PostgreSQL недоступен: воронку сигналов сейчас не прочитать.")
+        return
+    try:
+        async with _DB_POOL.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT coin, result, details, score, ready, candle_open
+                FROM strategy_scan_diagnostics
+                WHERE candle_open >= NOW() - INTERVAL '24 hours'
+                ORDER BY candle_open DESC
+                LIMIT 3000
+                """
+            )
+        await message.answer(format_signal_funnel(rows))
+    except Exception:
+        logging.exception("Could not read strategy scan diagnostics")
+        await message.answer(
+            "❌ Не удалось прочитать воронку. Если это первый запуск после обновления, "
+            "дождись следующего закрытия 15м свечи и повтори команду."
+        )
 
 
 @router.message(Command("upscale_diagnostics"))
