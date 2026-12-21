@@ -190,7 +190,7 @@ def format_demo_terminal(snapshot: dict) -> str:
 
     # Show the API Trading account rules from Upscale's own risk snapshot.
     if risk.get("tradingDays") is not None:
-        lines.append(f"Прибыльных дней в периоде: {risk['tradingDays']}")
+        lines.append(f"Торговых дней в периоде: {risk['tradingDays']}")
 
     if risk.get("consistencyRuleApplies") is True:
         ratio = _fp9(risk.get("consistencyRuleRatio"))
