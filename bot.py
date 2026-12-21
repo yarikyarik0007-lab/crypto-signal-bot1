@@ -4540,7 +4540,7 @@ async def cmd_upscale_diagnostics(message: Message):
             if row["reason"]:
                 lines.append(f"Причина: {html.escape(str(row['reason'])[:220])}")
             lines.append("")
-        output = "\\n".join(lines)
+        output = "\n".join(lines)
         await message.answer(output[:3900])
     except Exception:
         logging.exception("Could not read Upscale execution journal")
