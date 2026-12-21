@@ -213,7 +213,7 @@ def format_demo_terminal(snapshot: dict) -> str:
     elif risk.get("consistencyRuleApplies") is False:
         lines.append("🧭 Правило 30%: не применяется на текущей фазе.")
 
-    if account.get("apiTrading"):
+    if risk.get("consistencyRuleApplies") is True:
         lines.extend([
             "",
             "⚠️ <b>ПРАВИЛА API TRADING</b>",
