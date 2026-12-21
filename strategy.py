@@ -147,6 +147,10 @@ def apply(g):
     def run_backtest(k, **_):
         trades, i = [], 400
         while i < len(k) - 1:
+            quality = g["score_at_index"](k, i)
+            if int(quality.get("score", 0)) < 85 or not quality.get("ready"):
+                i += 1
+                continue
             sig = evaluate(k[i-399:i+1])
             if not sig:
                 i += 1
@@ -161,7 +165,7 @@ def apply(g):
                 # complete 15m entry candle if neither SL nor TP was hit.
                 i += 1
                 continue
-            score_value = g["score_at_index"](k, i)["score"]
+            score_value = quality["score"]
             trades.append({
                 "dir": sig["direction"],
                 "score": score_value,
