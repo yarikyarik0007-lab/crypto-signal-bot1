@@ -55,7 +55,7 @@ def render_terminal_home(states: dict) -> str:
         "✦ <b>CRYPTO DESK</b>",
         f"Рынок BingX · данные {online}/{len(values)}",
         "",
-        f"🟢 Сигналы <b>{len(active)}</b>  ·  🟡 Ждём <b>{len(waiting)}</b>  ·  🔵 Уровни <b>{len(zones)}</b>",
+        f"Сетапы: <b>{len(active)}</b>  ·  Внимание: <b>{len(waiting) + len(zones) + len(watch)}</b>",
         "",
     ]
     for emoji, label, statuses in groups:
@@ -94,12 +94,12 @@ def terminal_home_keyboard(states: dict) -> InlineKeyboardMarkup:
 def render_market(states: dict) -> str:
     groups = [
         ("🟢 <b>СИГНАЛЫ</b>", ("LONG", "SHORT")),
-        ("🟡 <b>ЖДЁМ ВХОД</b>", ("WAIT",)),
+        ("🟡 <b>ЖДЁМ ПОДТВЕРЖДЕНИЕ</b>", ("WAIT",)),
         ("🔵 <b>УРОВЕНЬ РЯДОМ</b>", ("INTEREST_ZONE",)),
         ("🟠 <b>НАБЛЮДЕНИЕ</b>", ("WATCH",)),
         ("⚪ <b>БЕЗ СЕТАПА</b>", ("NONE",)),
     ]
-    lines = ["🌐 <b>РЫНОК</b>", "<i>BingX · текущие котировки</i>", ""]
+    lines = ["🌐 <b>ОБЗОР РЫНКА</b>", "<i>BingX · текущие котировки</i>", ""]
     for title, statuses in groups:
         rows = [s for s in states.values() if s.get("status") in statuses]
         if rows:
@@ -152,14 +152,14 @@ def render_coin_overview(state: dict) -> str:
     coin = state.get("coin", "—")
     status = state.get("status", "NONE")
     if not state.get("ok"):
-        return f"🪙 <b>{coin}</b> · {STATUS.get(status, '⚪')}\n\n⏳ Цена BingX недоступна. Обнови данные."
+        return f"🪙 <b>{coin}</b> · {STATUS.get(status, '⚪')}\n\n⏳ Данные BingX недоступны. Обнови."
     return "\n".join([
         f"🪙 <b>{coin}</b> · {STATUS.get(status, '⚪')} <b>{STATUS_LABEL.get(status, 'Нет статуса')}</b>",
         "",
         f"💰 <b>{_price(state.get('price'))}</b>  ·  24ч <b>{_change(state.get('change_24h'))}</b>",
         f"Тренд: <b>{state.get('trend') or 'н/д'}</b>",
         "",
-        "Статус — стадия сетапа. Вход смотри в готовом сигнале.",
+        "Статус — стадия сетапа, не команду на вход.",
     ])
 
 
@@ -172,7 +172,7 @@ def render_technical_details(state: dict) -> str:
     if rsi is None:
         rsi_hint = "нет данных"
     elif float(rsi) >= 70:
-        rsi_hint = "перегрев"
+        rsi_hint = "перегрет"
     elif float(rsi) <= 30:
         rsi_hint = "перепроданность"
     else:
@@ -183,11 +183,12 @@ def render_technical_details(state: dict) -> str:
     return "\n".join([
         f"📐 <b>{coin} · ТЕХНИКА</b>",
         "",
-        f"RSI: <b>{rsi_text}</b> · {rsi_hint}",
+        f"RSI (14): <b>{rsi_text}</b> · {rsi_hint}",
         f"MACD: <b>{state.get('macd_desc') or 'н/д'}</b>",
         f"EMA: <b>{state.get('ema_desc') or 'н/д'}</b>",
         f"Объём: <b>{state.get('volume_desc') or 'н/д'}</b>",
-        f"ATR: <b>{atr_text}</b>",
+        f"ATR (14): <b>{atr_text}</b>",
+        "<i>Индикаторы — контекст, не самостоятельный сигнал.</i>",
     ])
 
 
@@ -199,7 +200,7 @@ def render_risk_page() -> str:
         "• Плечо в тестах: до 5×.",
         "• Мониторинг сделок — по желанию.",
         "",
-        "Заполни капитал и риск — рассчитаю объём позиции.",
+        "Без капитала и стопа бот не будет придумывать размер позиции.",
     ])
 
 
