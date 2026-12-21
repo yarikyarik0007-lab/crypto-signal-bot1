@@ -279,6 +279,15 @@ def apply(g):
                 logging.info("Scalp diagnostic: coin=%s candle=%s result=%s details=%s",
                              coin, last_open, "SIGNAL_FOUND" if sig else "FILTERED", diagnostics)
                 if sig:
+                    # High-conviction mode: require >=85/100 and all mandatory
+                    # trend/level/volume/ATR conditions before a live signal.
+                    if int(score_data.get("score", 0)) < 85 or not score_data.get("ready"):
+                        logging.info(
+                            "Scalp diagnostic: coin=%s candle=%s result=quality_gate_block score=%s ready=%s",
+                            coin, last_open, score_data.get("score"), score_data.get("ready")
+                        )
+                        cache["status"] = "WAIT" if score_data.get("score", 0) >= 70 else cache.get("status", "WATCH")
+                        continue
                     news_context = await fetch_coin_news(g.get("_SESSION"), coin)
                     if news_context.get("block_signal"):
                         cache.update({
