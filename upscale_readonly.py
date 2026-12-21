@@ -208,7 +208,7 @@ def format_demo_terminal(snapshot: dict) -> str:
         best_day_at = risk.get("maxPeriodDailyEquityDeltaAt")
         if best_day is not None:
             suffix = f" · {html.escape(str(best_day_at))}" if best_day_at else ""
-            lines.append(f"Лучший день периода: {_fmt(best_day)} $\{suffix}")
+            lines.append(f"Лучший день периода: {_fmt(best_day)} ${suffix}")
 
     elif risk.get("consistencyRuleApplies") is False:
         lines.append("🧭 Правило 30%: не применяется на текущей фазе.")
