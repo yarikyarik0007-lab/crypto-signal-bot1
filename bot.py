@@ -13,10 +13,17 @@ from aiogram import Bot, Dispatcher, Router, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.filters import Command, CommandStart
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, ForceReply, BufferedInputFile
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiohttp import web
 from signal_format import format_signal_message
+from tradingview import tradingview_chart_url
+from trade_journal import calculate_realized_r, parse_positive_price, calculate_realized_pnl, classify_trade_price_state, format_journal_outcome
+from risk_manager import calculate_position_plan, calculate_reward_targets
+from signal_chart import render_signal_chart
+from terminal_ui import (render_terminal_home, terminal_home_keyboard, render_market,
+                          market_keyboard, section_keyboard, render_risk_page, render_settings_page,
+                          render_coin_overview, render_technical_details)
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
@@ -40,6 +47,7 @@ DATA_NOTE = "📡 <i>Рыночные данные BingX</i>"
 _MARKET_CACHE: dict[str, dict] = {}
 _SESSION: aiohttp.ClientSession | None = None
 _DB_POOL: asyncpg.Pool | None = None
+_BOT: Bot | None = None
 _OUTBOX_READY = False
 _BACKTEST_ALL_RUNNING = False
 # C4.1: защита live-сигналов от повторного логирования.
@@ -879,6 +887,10 @@ async def save_live_signal(sig: dict, source: str = "live") -> int:
                     "regime": regime,
                     "reason": reason,
                     "score": score,
+                    "score_items": sig.get("score_items", []),
+                    "indicators": sig.get("indicators", {}),
+                    "news_context": sig.get("news_context", {}),
+                    "chart_candles": sig.get("chart_candles", []),
                 }
                 await conn.execute("""
                     INSERT INTO outbox (signal_id, kind, payload)
@@ -927,13 +939,64 @@ async def notify_channel(sig: dict) -> bool:
                 "score": sig.get("score"),
                 "reason": sig.get("reason", regime),
             })
-            await bot.send_message(chat_id=SIGNAL_CHANNEL_ID, text=text)
+            chart_candles = sig.get("chart_candles") or []
+            if chart_candles:
+                try:
+                    chart_bytes = render_signal_chart(
+                        chart_candles, coin, direction, entry, sl
+                    )
+                    await bot.send_photo(
+                        chat_id=SIGNAL_CHANNEL_ID,
+                        photo=BufferedInputFile(chart_bytes, filename=f"{coin.lower()}_signal.png"),
+                        caption=f"📊 {coin}/USDT · 15м · {direction}\nАвторский график по закрытым свечам BingX; не скриншот TradingView.",
+                    )
+                except Exception:
+                    # Chart failure must not block a valid signal from reaching the channel.
+                    logging.exception("Could not render/send chart for %s", coin)
+            await bot.send_message(
+                chat_id=SIGNAL_CHANNEL_ID,
+                text=text,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(
+                        text="📈 Открыть в TradingView",
+                        url=tradingview_chart_url(coin),
+                    )
+                ]]),
+            )
         finally:
             await bot.session.close()
         logging.info("Live signal published: coin=%s direction=%s", coin, direction)
         return True
     except Exception:
         logging.exception("notify_channel failed")
+        return False
+
+
+async def notify_signal_expired(sig: dict) -> bool:
+    """Best-effort channel notice when a 15m entry window expires without a fill."""
+    if not SIGNAL_CHANNEL_ID:
+        return False
+    coin = str(sig.get("coin", "UNKNOWN")).upper()
+    direction = str(sig.get("direction", "")).upper()
+    try:
+        bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+        try:
+            await bot.send_message(
+                chat_id=SIGNAL_CHANNEL_ID,
+                text=(
+                    f"⛔ <b>СИГНАЛ ОТМЕНЁН · {html.escape(coin)} {html.escape(direction)}</b>\n"
+                    "Окно входа по 15-минутному сетапу истекло: стоп и тейк не были достигнуты. "
+                    "Не открывай позицию по старому сообщению; дождись нового подтверждённого сигнала."
+                ),
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(text="📈 Открыть в TradingView", url=tradingview_chart_url(coin))
+                ]]),
+            )
+        finally:
+            await bot.session.close()
+        return True
+    except Exception:
+        logging.exception("Could not send expired signal notice for %s", coin)
         return False
 
 
@@ -1523,63 +1586,15 @@ def _group_lines(states: dict, statuses: tuple) -> list:
 
 
 def render_main_menu(states: dict) -> str:
-    active = _group_lines(states, ("LONG", "SHORT"))
-    forming = _group_lines(states, ("INTEREST_ZONE", "WAIT"))
-    lines = ["🤖 <b>Crypto Signals</b>", DATA_NOTE, "", "🔥 <b>Активные:</b>"]
-    lines += active if active else ["пока нет"]
-    lines += ["", "👀 <b>Формируются:</b>"]
-    lines += forming if forming else ["пока нет"]
-    lines += ["", "Выберите монету 👇", "Что значат цвета — в «Памятке»"]
-    return "\n".join(lines)
+    return render_terminal_home(states)
 
 
 def render_coin_card(state: dict) -> str:
-    coin = state["coin"]
-    status = state["status"]
-    lines = [f"🪙 <b>{coin}</b> · {STATUS_EMOJI[status]}", DATA_NOTE, ""]
-
-    if not state.get("ok"):
-        lines.append("⏳ Не удалось получить данные с BingX, попробуйте «Обновить».")
-        return "\n".join(lines)
-
-    change = state["change_24h"]
-    change_str = f"{change:+.2f}%" if change is not None else "н/д"
-    lines += [
-        f"💰 ${state['price']:,.2f}".replace(",", " "),
-        f"📊 24ч: {change_str}",
-        f"📈 Тренд: {state['trend']}",
-        "",
-        "Подробный технический анализ — кнопка «Детали».",
-        "",
-        "Торговый сигнал появится только при выполнении условий стратегии.",
-    ]
-    return "\n".join(lines)
+    return render_coin_overview(state)
 
 
 def render_details(state: dict) -> str:
-    coin = state["coin"]
-    if not state.get("ok"):
-        return f"📋 <b>Детали · {coin}</b>\n{DATA_NOTE}\n\nДанные недоступны, попробуйте «Обновить»."
-
-    rsi = state["rsi"]
-    rsi_str = f"{rsi}" if rsi is not None else "недостаточно данных"
-    atr_str = (
-        f"${state['atr']:.2f} ({state['atr_pct']}% от цены)"
-        if state.get("atr") and state.get("atr_pct") is not None
-        else "недостаточно данных"    )
-    return "\n".join([
-        f"📋 <b>Детали · {coin}</b>",
-        DATA_NOTE,
-        "",
-        "📊 <b>Технический анализ</b>",
-        f"RSI (14): {rsi_str}",
-        f"MACD: {state['macd_desc']}",
-        f"EMA: {state['ema_desc']}",
-        f"Объём: {state['volume_desc']}",
-        f"ATR (14): {atr_str}",
-        "",
-        "Таймфрейм: 4 часа · свечи с BingX Futures",
-    ])
+    return render_technical_details(state)
 
 
 def render_legend() -> str:
@@ -2028,21 +2043,7 @@ async def render_stats() -> str:
 
 
 def main_menu_keyboard(states: dict) -> InlineKeyboardMarkup:
-    builder = InlineKeyboardBuilder()
-    for coin in COINS:
-        status = states[coin]["status"]
-        emoji = STATUS_EMOJI[status]
-        builder.button(text=f"{emoji} {coin}", callback_data=f"coin:{coin}")
-    builder.adjust(3)
-    builder.row(
-        InlineKeyboardButton(text="🔄 Обновить", callback_data="refresh"),
-        InlineKeyboardButton(text="📊 Статистика", callback_data="stats"),
-    )
-    builder.row(
-        InlineKeyboardButton(text="ℹ️ Памятка", callback_data="legend"),
-        InlineKeyboardButton(text="☰ Ещё", callback_data="more"),
-    )
-    return builder.as_markup()
+    return terminal_home_keyboard(states)
 
 
 def more_keyboard() -> InlineKeyboardMarkup:
@@ -2059,12 +2060,15 @@ def more_keyboard() -> InlineKeyboardMarkup:
 def coin_card_keyboard(coin: str) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="📋 Технические детали", callback_data=f"details:{coin}"),
+        InlineKeyboardButton(text="📐 Тех. анализ", callback_data=f"details:{coin}"),
         InlineKeyboardButton(text="🧪 Исторический тест", callback_data=f"backtest:{coin}"),
     )
+    builder.row(InlineKeyboardButton(
+        text="📈 Открыть в TradingView", url=tradingview_chart_url(coin)
+    ))
     builder.row(
         InlineKeyboardButton(text="🔄 Обновить", callback_data=f"coin:{coin}"),
-        InlineKeyboardButton(text="⬅️ К монетам", callback_data="back"),
+        InlineKeyboardButton(text="🌐 Обзор рынка", callback_data="market"),
     )
     return builder.as_markup()
 
@@ -2072,6 +2076,9 @@ def coin_card_keyboard(coin: str) -> InlineKeyboardMarkup:
 def back_keyboard(coin: str | None = None) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     if coin:
+        builder.row(InlineKeyboardButton(
+            text="📈 Открыть в TradingView", url=tradingview_chart_url(coin)
+        ))
         builder.row(InlineKeyboardButton(text="⬅️ К монете", callback_data=f"coin:{coin}"))
     builder.row(InlineKeyboardButton(text="☰ Ещё", callback_data="more"))
     builder.row(InlineKeyboardButton(text="🏠 Главное меню", callback_data="back"))
@@ -2477,6 +2484,993 @@ async def cmd_dbtest(message: Message):
         )
 
 
+@router.callback_query(F.data == "market")
+async def cb_market(callback: CallbackQuery):
+    states = get_all_states()
+    await callback.message.edit_text(render_market(states), reply_markup=market_keyboard(states))
+    await callback.answer()
+
+
+@router.callback_query(F.data == "market_refresh")
+async def cb_market_refresh(callback: CallbackQuery):
+    await callback.answer("Обновляю котировки BingX…")
+    await refresh_all_market_data()
+    states = get_all_states()
+    await callback.message.edit_text(render_market(states), reply_markup=market_keyboard(states))
+
+
+@router.callback_query(F.data == "coins")
+async def cb_coins(callback: CallbackQuery):
+    states = get_all_states()
+    await callback.message.edit_text(
+        "🪙 <b>МОИ МОНЕТЫ</b>\nВыбери актив, чтобы открыть карточку и технические детали.",
+        reply_markup=market_keyboard(states),
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("signals"))
+async def cb_signals(callback: CallbackQuery):
+    await callback.answer()
+    try:
+        offset = max(0, int(callback.data.split(":", 1)[1])) if ":" in callback.data else 0
+    except (TypeError, ValueError):
+        offset = 0
+    page_size = 2
+    total_count = 0
+    lines = ["🎯 <b>СИГНАЛЫ</b>", "<i>Подробные карточки · по 2 сетапа на странице</i>", ""]
+    builder = InlineKeyboardBuilder()
+    if _DB_POOL is None:
+        lines.append("⚠️ PostgreSQL пока не подключён.")
+    else:
+        try:
+            async with _DB_POOL.acquire() as conn:
+                total_count = int(await conn.fetchval("""
+                    SELECT COUNT(*) FROM signals
+                    WHERE source = 'live' AND status = 'ACTIVE'
+                """) or 0)
+                rows = await conn.fetch("""
+                    SELECT s.id, s.coin, s.direction, s.entry_price, s.stop_loss, s.take_profit,
+                           s.score, s.regime, s.entry_reason, s.created_at,
+                           signal_payload.payload AS analysis_payload
+                    FROM signals s
+                    LEFT JOIN LATERAL (
+                        SELECT payload - 'chart_candles' AS analysis_payload
+                        FROM outbox
+                        WHERE signal_id = s.id AND kind = 'telegram_channel'
+                        ORDER BY id DESC
+                        LIMIT 1
+                    ) AS signal_payload ON TRUE
+                    WHERE s.source = 'live' AND s.status = 'ACTIVE'
+                    ORDER BY s.created_at DESC LIMIT $1 OFFSET $2
+                """, page_size, offset)
+            if not rows:
+                lines.append("Сейчас активных сетапов нет.")
+                lines.append("Бот продолжает сканировать рынок и отправит прошедшие фильтры сигналы в канал.")
+            for row in rows:
+                coin = str(row["coin"]).upper()
+                direction = str(row["direction"]).upper()
+                target_text = "Ориентиры TP1/TP2/TP3: н/д"
+                if row["entry_price"] is not None and row["stop_loss"] is not None:
+                    try:
+                        t1, t2, t3 = calculate_reward_targets(
+                            direction, float(row["entry_price"]), float(row["stop_loss"])
+                        )
+                        target_text = f"Ориентиры 1R/2R/3R: <code>{t1:,.6g}</code> · <code>{t2:,.6g}</code> · <code>{t3:,.6g}</code>"
+                    except ValueError:
+                        pass
+                analysis = row["analysis_payload"] or {}
+                if isinstance(analysis, str):
+                    try:
+                        analysis = json.loads(analysis)
+                    except (TypeError, ValueError):
+                        analysis = {}
+                if not isinstance(analysis, dict):
+                    analysis = {}
+                signal_text = format_signal_message({
+                    "coin": coin,
+                    "direction": direction,
+                    "entry_price": float(row["entry_price"]),
+                    "sl_price": float(row["stop_loss"]),
+                    "tp_price": float(row["take_profit"]),
+                    "score": row["score"],
+                    "regime": row["regime"] or "UNKNOWN",
+                    "reason": row["entry_reason"] or analysis.get("reason") or "Причина сетапа не сохранена в записи.",
+                    "timeframe": "15м · тренд 1ч",
+                    "market_label": "BingX Perpetual",
+                    "entry_status": "Окно входа — первая полная свеча 15м. Если цена ушла от уровня, пропусти сигнал.",
+                    "score_items": analysis.get("score_items", []),
+                    "indicators": analysis.get("indicators", {}),
+                    "news_context": analysis.get("news_context", {}),
+                })
+                lines += [
+                    signal_text,
+                    target_text,
+                    "",
+                ]
+                signal_id = int(row["id"])
+                builder.row(
+                    InlineKeyboardButton(text="✅ Я вошёл", callback_data=f"signal_enter:{signal_id}"),
+                    InlineKeyboardButton(text="⏭ Пропустить", callback_data=f"signal_skip:{signal_id}"),
+                )
+                builder.row(InlineKeyboardButton(text="📝 Заметка", callback_data=f"signal_note:{signal_id}"))
+                builder.row(InlineKeyboardButton(
+                    text=f"📈 {coin} · TradingView",
+                    url=tradingview_chart_url(coin),
+                ))
+                builder.row(InlineKeyboardButton(
+                    text="🧮 Рассчитать позицию",
+                    callback_data=f"signal_size:{signal_id}",
+                ))
+        except Exception:
+            logging.exception("Could not render active signals")
+            lines.append("❌ Не удалось загрузить сигналы из PostgreSQL.")
+    if total_count > page_size:
+        navigation = []
+        if offset > 0:
+            navigation.append(InlineKeyboardButton(
+                text="⬅️ Предыдущие", callback_data=f"signals:{max(0, offset - page_size)}"
+            ))
+        if offset + page_size < total_count:
+            navigation.append(InlineKeyboardButton(
+                text="Следующие ➡️", callback_data=f"signals:{offset + page_size}"
+            ))
+        if navigation:
+            builder.row(*navigation)
+    builder.row(
+        InlineKeyboardButton(text="🔄 Обновить", callback_data=f"signals:{offset}"),
+        InlineKeyboardButton(text="🏠 Терминал", callback_data="back"),
+    )
+    await callback.message.edit_text("\n".join(lines), reply_markup=builder.as_markup())
+
+
+@router.callback_query(F.data.startswith("signal_enter:") | F.data.startswith("signal_skip:"))
+async def cb_signal_decision(callback: CallbackQuery):
+    if _DB_POOL is None or callback.from_user is None:
+        await callback.answer("Журнал сейчас недоступен.", show_alert=True)
+        return
+    try:
+        action, raw_id = callback.data.split(":", 1)
+        signal_id = int(raw_id)
+        decision = "ENTERED" if action == "signal_enter" else "SKIPPED"
+        async with _DB_POOL.acquire() as conn:
+            exists = await conn.fetchval("SELECT 1 FROM signals WHERE id = $1 AND source = 'live'", signal_id)
+            if not exists:
+                await callback.answer("Сигнал не найден.", show_alert=True)
+                return
+            await conn.execute("""
+                DELETE FROM signal_user_prompts
+                WHERE signal_id = $1 AND user_id = $2
+            """, signal_id, int(callback.from_user.id))
+            await conn.execute("""
+                INSERT INTO signal_user_actions (signal_id, user_id, decision)
+                VALUES ($1, $2, $3)
+                ON CONFLICT (signal_id, user_id)
+                DO UPDATE SET decision = EXCLUDED.decision,
+                    actual_entry_price = NULL, market_at_entry = NULL, last_monitor_alert = NULL,
+                    last_monitor_alert_at = NULL, capital_at_entry = NULL, actual_quantity = NULL,
+                    entry_fee_usd = NULL, exit_fee_usd = NULL, funding_fee_usd = NULL,
+                    exit_price = NULL, realized_r = NULL, realized_pnl_usd = NULL,
+                    realized_pnl_pct = NULL, closed_at = NULL, updated_at = NOW()
+            """, signal_id, int(callback.from_user.id), decision)
+            if decision == "ENTERED":
+                prompt = await callback.message.answer(
+                    f"Введи фактическую цену входа для сигнала #{signal_id}. Например: 67250.5",
+                    reply_markup=ForceReply(selective=True, input_field_placeholder="Цена входа"),
+                )
+                await conn.execute("""
+                    INSERT INTO signal_user_prompts (prompt_message_id, user_id, signal_id, kind)
+                    VALUES ($1, $2, $3, 'ENTRY')
+                    ON CONFLICT (prompt_message_id, user_id) DO NOTHING
+                """, prompt.message_id, int(callback.from_user.id), signal_id)
+        await callback.answer("Сигнал пропущен." if decision == "SKIPPED" else "Жду фактическую цену входа.", show_alert=decision == "SKIPPED")
+    except (ValueError, TypeError):
+        await callback.answer("Некорректный идентификатор сигнала.", show_alert=True)
+    except Exception:
+        logging.exception("Could not save personal signal decision")
+        await callback.answer("Не удалось сохранить решение.", show_alert=True)
+
+
+@router.callback_query(F.data.startswith("signal_size:"))
+async def cb_signal_size(callback: CallbackQuery):
+    if _DB_POOL is None or callback.from_user is None:
+        await callback.answer("Журнал недоступен.", show_alert=True)
+        return
+    try:
+        signal_id = int(callback.data.split(":", 1)[1])
+        async with _DB_POOL.acquire() as conn:
+            signal = await conn.fetchrow("""
+                SELECT coin, direction, entry_price, stop_loss
+                FROM signals WHERE id = $1 AND source = 'live'
+            """, signal_id)
+            settings = await conn.fetchrow("""
+                SELECT capital, risk_pct, max_daily_loss_pct, market, leverage
+                FROM user_risk_settings WHERE user_id = $1
+            """, int(callback.from_user.id))
+            today_pnl = await conn.fetchval("""
+                SELECT COALESCE(SUM(realized_pnl_usd), 0)
+                FROM signal_user_actions
+                WHERE user_id = $1
+                  AND closed_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+            """, int(callback.from_user.id))
+        if not signal:
+            await callback.answer("Сигнал не найден.", show_alert=True)
+            return
+        if not settings or any(settings[k] is None for k in ("capital", "risk_pct", "market")):
+            await callback.answer("Сначала заполни капитал, риск и рынок в разделе «Мой риск».", show_alert=True)
+            return
+        if signal["entry_price"] is None or signal["stop_loss"] is None:
+            await callback.answer("У сигнала нет корректных цены входа или стопа.", show_alert=True)
+            return
+        daily_limit_amount = (
+            float(settings["capital"]) * float(settings["max_daily_loss_pct"]) / 100
+            if settings["max_daily_loss_pct"] is not None else None
+        )
+        daily_pnl = float(today_pnl or 0)
+        if daily_limit_amount is not None and daily_pnl <= -daily_limit_amount:
+            await callback.answer(
+                "По закрытым сделкам из журнала дневной лимит убытка уже достигнут. Новый расчёт позиции остановлен.",
+                show_alert=True,
+            )
+            return
+        reward_targets = calculate_reward_targets(
+            str(signal["direction"]), float(signal["entry_price"]), float(signal["stop_loss"])
+        )
+        plan = calculate_position_plan(
+            direction=str(signal["direction"]),
+            market=str(settings["market"]),
+            capital=float(settings["capital"]),
+            risk_pct=float(settings["risk_pct"]),
+            entry=float(signal["entry_price"]),
+            stop=float(signal["stop_loss"]),
+            leverage=float(settings["leverage"] or 1),
+        )
+        text = "\n".join([
+            f"🧮 <b>РАСЧЁТ ПОЗИЦИИ · {html.escape(str(signal['coin']))}</b>",
+            f"Направление: <b>{plan.direction}</b> · рынок: <b>{plan.market.upper()}</b>",
+            f"Вход: <code>{plan.entry:,.8g}</code>",
+            f"Стоп: <code>{plan.stop:,.8g}</code> · дистанция: <b>{plan.stop_distance_pct:.2f}%</b>",
+            f"TP1 (1R): <code>{reward_targets[0]:,.8g}</code> · TP2 (2R): <code>{reward_targets[1]:,.8g}</code> · TP3 (3R): <code>{reward_targets[2]:,.8g}</code>",
+            "",
+            f"Капитал: <b>{plan.capital:,.2f} USDT</b>",
+            f"Риск: <b>{plan.risk_pct:g}% = {plan.risk_amount:,.2f} USDT</b>",
+            f"Количество: <b>{plan.quantity:,.8g} {html.escape(str(signal['coin']))}</b>",
+            f"Номинал позиции: <b>{plan.notional:,.2f} USDT</b>",
+            f"Плечо: <b>{plan.leverage:g}x</b> · ориентир маржи: <b>{plan.estimated_margin:,.2f} USDT</b>",
+            f"Результат закрытых сделок сегодня (UTC): <b>{daily_pnl:+.2f} USDT</b>",
+            f"Дневной лимит: <b>{daily_limit_amount:,.2f} USDT</b>" if daily_limit_amount is not None else "Дневной лимит не задан",
+            "",
+            "TP1/TP2/TP3 — уровни 1R/2R/3R от первоначального стопа, а не подтверждённые цели стратегии. Сверь их с ближайшими поддержками/сопротивлениями.",
+            "Дневной контроль учитывает только сделки, которые ты полностью записал в журнал. Это не блокировка на бирже.",
+            "Оценка до комиссий, funding, проскальзывания, контрактных множителей и округления по правилам биржи. Проверь доступную маржу и ликвидационный риск отдельно.",
+        ])
+        await callback.message.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="📈 Открыть в TradingView", url=tradingview_chart_url(str(signal["coin"])))
+        ]]))
+        await callback.answer("Расчёт готов.")
+    except ValueError as exc:
+        await callback.answer(str(exc), show_alert=True)
+    except Exception:
+        logging.exception("Could not calculate signal position size")
+        await callback.answer("Не удалось рассчитать размер позиции.", show_alert=True)
+
+
+@router.callback_query(F.data.startswith("signal_note:"))
+async def cb_signal_note(callback: CallbackQuery):
+    if _DB_POOL is None or callback.from_user is None:
+        await callback.answer("Журнал сейчас недоступен.", show_alert=True)
+        return
+    try:
+        signal_id = int(callback.data.split(":", 1)[1])
+        async with _DB_POOL.acquire() as conn:
+            exists = await conn.fetchval("SELECT 1 FROM signals WHERE id = $1 AND source = 'live'", signal_id)
+            if not exists:
+                await callback.answer("Сигнал не найден.", show_alert=True)
+                return
+            prompt = await callback.message.answer(
+                f"Напиши заметку к сигналу #{signal_id} (до 1000 символов).",
+                reply_markup=ForceReply(selective=True, input_field_placeholder="Моя заметка"),
+            )
+            await conn.execute("""
+                INSERT INTO signal_user_prompts (prompt_message_id, user_id, signal_id, kind)
+                VALUES ($1, $2, $3, 'NOTE')
+                ON CONFLICT (prompt_message_id, user_id) DO NOTHING
+            """, prompt.message_id, int(callback.from_user.id), signal_id)
+        await callback.answer("Жду заметку.")
+    except (ValueError, TypeError):
+        await callback.answer("Некорректный идентификатор сигнала.", show_alert=True)
+    except Exception:
+        logging.exception("Could not create signal note prompt")
+        await callback.answer("Не удалось запросить заметку.", show_alert=True)
+
+
+@router.callback_query(F.data.startswith("signal_close:"))
+async def cb_signal_close(callback: CallbackQuery):
+    if _DB_POOL is None or callback.from_user is None:
+        await callback.answer("Журнал сейчас недоступен.", show_alert=True)
+        return
+    try:
+        signal_id = int(callback.data.split(":", 1)[1])
+        async with _DB_POOL.acquire() as conn:
+            action = await conn.fetchrow("""
+                SELECT decision, actual_entry_price, closed_at
+                FROM signal_user_actions WHERE signal_id = $1 AND user_id = $2
+            """, signal_id, int(callback.from_user.id))
+            if not action or action["decision"] != "ENTERED" or action["actual_entry_price"] is None:
+                await callback.answer("Сначала зафиксируй фактический вход.", show_alert=True)
+                return
+            if action["closed_at"] is not None:
+                await callback.answer("Сделка уже закрыта.", show_alert=True)
+                return
+            prompt = await callback.message.answer(
+                f"Введи фактическую цену выхода для сделки #{signal_id}.",
+                reply_markup=ForceReply(selective=True, input_field_placeholder="Цена выхода"),
+            )
+            await conn.execute("""
+                INSERT INTO signal_user_prompts (prompt_message_id, user_id, signal_id, kind)
+                VALUES ($1, $2, $3, 'EXIT')
+                ON CONFLICT (prompt_message_id, user_id) DO NOTHING
+            """, prompt.message_id, int(callback.from_user.id), signal_id)
+        await callback.answer("Жду цену выхода.")
+    except (ValueError, TypeError):
+        await callback.answer("Некорректный идентификатор сигнала.", show_alert=True)
+    except Exception:
+        logging.exception("Could not create exit prompt")
+        await callback.answer("Не удалось запросить цену выхода.", show_alert=True)
+
+
+async def _recalculate_user_realized_pnl(conn, signal_id: int, user_id: int):
+    row = await conn.fetchrow("""
+        SELECT a.actual_entry_price, a.exit_price, a.actual_quantity,
+               a.entry_fee_usd, a.exit_fee_usd, a.funding_fee_usd,
+               s.direction, COALESCE(a.capital_at_entry, r.capital) AS capital
+        FROM signal_user_actions a
+        JOIN signals s ON s.id = a.signal_id
+        LEFT JOIN user_risk_settings r ON r.user_id = a.user_id
+        WHERE a.signal_id = $1 AND a.user_id = $2
+    """, signal_id, user_id)
+    if not row or any(row[k] is None for k in (
+        "actual_entry_price", "exit_price", "actual_quantity", "capital"
+    )):
+        return None
+    result = calculate_realized_pnl(
+        row["direction"],
+        row["actual_entry_price"],
+        row["exit_price"],
+        row["actual_quantity"],
+        row["capital"],
+        row["entry_fee_usd"] or 0,
+        row["exit_fee_usd"] or 0,
+        row["funding_fee_usd"] or 0,
+    )
+    await conn.execute("""
+        UPDATE signal_user_actions
+        SET realized_pnl_usd = $1, realized_pnl_pct = $2, updated_at = NOW()
+        WHERE signal_id = $3 AND user_id = $4
+    """, result.net_pnl_usd, result.pnl_pct_of_capital, signal_id, user_id)
+    return result
+
+
+@router.callback_query(F.data.startswith("signal_quantity:") | F.data.startswith("signal_costs:"))
+async def cb_signal_trade_details(callback: CallbackQuery):
+    if _DB_POOL is None or callback.from_user is None:
+        await callback.answer("Журнал недоступен.", show_alert=True)
+        return
+    try:
+        action, raw_id = callback.data.split(":", 1)
+        signal_id = int(raw_id)
+        kind = "QUANTITY" if action == "signal_quantity" else "COSTS"
+        async with _DB_POOL.acquire() as conn:
+            action_row = await conn.fetchrow("""
+                SELECT decision, actual_entry_price
+                FROM signal_user_actions WHERE signal_id = $1 AND user_id = $2
+            """, signal_id, int(callback.from_user.id))
+            if not action_row or action_row["decision"] != "ENTERED" or action_row["actual_entry_price"] is None:
+                await callback.answer("Сначала зафиксируй фактический вход.", show_alert=True)
+                return
+            prompt_text = (
+                "Введи фактическое количество монет (например, 0.025)."
+                if kind == "QUANTITY"
+                else "Введи три значения через пробел: комиссия входа, комиссия выхода, funding в USDT. Пример: 0.12 0.13 -0.02. Комиссии — неотрицательные, funding может быть отрицательным."
+            )
+            prompt = await callback.message.answer(
+                prompt_text,
+                reply_markup=ForceReply(
+                    selective=True,
+                    input_field_placeholder="Количество" if kind == "QUANTITY" else "0.12 0.13 -0.02",
+                ),
+            )
+            await conn.execute("""
+                INSERT INTO signal_user_prompts (prompt_message_id, user_id, signal_id, kind)
+                VALUES ($1, $2, $3, $4)
+                ON CONFLICT (prompt_message_id, user_id) DO NOTHING
+            """, prompt.message_id, int(callback.from_user.id), signal_id, kind)
+        await callback.answer("Жду данные.")
+    except (ValueError, TypeError):
+        await callback.answer("Некорректный идентификатор.", show_alert=True)
+    except Exception:
+        logging.exception("Could not request trade quantity/costs")
+        await callback.answer("Не удалось запросить данные сделки.", show_alert=True)
+
+
+@router.message(F.reply_to_message)
+async def handle_signal_journal_reply(message: Message):
+    if _DB_POOL is None or message.from_user is None or message.reply_to_message is None:
+        return
+    try:
+        async with _DB_POOL.acquire() as conn:
+            prompt = await conn.fetchrow("""
+                SELECT signal_id, kind FROM signal_user_prompts
+                WHERE prompt_message_id = $1 AND user_id = $2
+            """, message.reply_to_message.message_id, int(message.from_user.id))
+            if not prompt:
+                risk_prompt = await conn.fetchrow("""
+                    SELECT kind FROM user_risk_prompts
+                    WHERE prompt_message_id = $1 AND user_id = $2
+                """, message.reply_to_message.message_id, int(message.from_user.id))
+                if not risk_prompt:
+                    return
+                risk_kind = str(risk_prompt["kind"])
+                try:
+                    raw_value = (message.text or "").strip().replace(",", ".").replace(" ", "")
+                    value = float(raw_value)
+                    if not math.isfinite(value) or value <= 0:
+                        raise ValueError
+                    limits = {"RISK_PCT": 5.0, "DAILY_LOSS": 20.0, "LEVERAGE": 5.0}
+                    if risk_kind in limits and value > limits[risk_kind]:
+                        await message.reply(f"Значение должно быть не больше {limits[risk_kind]:g}.")
+                        return
+                    if risk_kind == "LEVERAGE" and value < 1:
+                        await message.reply("Плечо должно быть не меньше 1.")
+                        return
+                except (TypeError, ValueError):
+                    await message.reply("Не распознал число. Введи положительное число, например 1000 или 0.5.")
+                    return
+                column = {
+                    "CAPITAL": "capital",
+                    "RISK_PCT": "risk_pct",
+                    "DAILY_LOSS": "max_daily_loss_pct",
+                    "LEVERAGE": "leverage",
+                }[risk_kind]
+                async with conn.transaction():
+                    await conn.execute(f"""
+                        INSERT INTO user_risk_settings (user_id, {column})
+                        VALUES ($1, $2)
+                        ON CONFLICT (user_id) DO UPDATE
+                        SET {column} = EXCLUDED.{column}, updated_at = NOW()
+                    """, int(message.from_user.id), value)
+                    await conn.execute("""
+                        DELETE FROM user_risk_prompts
+                        WHERE prompt_message_id = $1 AND user_id = $2
+                    """, message.reply_to_message.message_id, int(message.from_user.id))
+                await message.reply("Настройка сохранена.")
+                await message.answer(
+                    await _render_user_risk(int(message.from_user.id)),
+                    reply_markup=_risk_keyboard(int(message.from_user.id)),
+                )
+                return
+            signal_id, kind = int(prompt["signal_id"]), str(prompt["kind"])
+            price = None
+            quantity = None
+            costs = None
+            note = None
+            if kind in ("ENTRY", "EXIT"):
+                price = parse_positive_price(message.text or "")
+                if price is None:
+                    await message.reply("Не распознал цену. Введи положительное число, например 67250.5.")
+                    return
+            elif kind == "QUANTITY":
+                quantity = parse_positive_price(message.text or "")
+                if quantity is None:
+                    await message.reply("Количество должно быть положительным числом, например 0.025.")
+                    return
+            elif kind == "COSTS":
+                try:
+                    parts = (message.text or "").replace(",", ".").split()
+                    if len(parts) != 3:
+                        raise ValueError
+                    costs = tuple(float(part) for part in parts)
+                    if not all(math.isfinite(value) for value in costs):
+                        raise ValueError
+                    if costs[0] < 0 or costs[1] < 0:
+                        await message.reply("Комиссии входа и выхода не могут быть отрицательными. Funding может быть отрицательным.")
+                        return
+                except (TypeError, ValueError, OverflowError):
+                    await message.reply("Нужно три числа: комиссия входа, комиссия выхода, funding. Пример: 0.12 0.13 -0.02.")
+                    return
+            else:
+                note = (message.text or "").strip()
+                if not note or len(note) > 1000:
+                    await message.reply("Заметка должна содержать от 1 до 1000 символов.")
+                    return
+            async with conn.transaction():
+                if kind == "ENTRY":
+                    entry_settings = await conn.fetchrow(
+                        "SELECT capital, market FROM user_risk_settings WHERE user_id = $1",
+                        int(message.from_user.id),
+                    )
+                    capital_at_entry = entry_settings["capital"] if entry_settings else None
+                    market_at_entry = entry_settings["market"] if entry_settings else None
+                    await conn.execute("""
+                        UPDATE signal_user_actions
+                        SET decision = 'ENTERED', actual_entry_price = $1,
+                            capital_at_entry = $2, market_at_entry = $3, updated_at = NOW()
+                        WHERE signal_id = $4 AND user_id = $5
+                    """, price, capital_at_entry, market_at_entry, signal_id, int(message.from_user.id))
+                elif kind == "NOTE":
+                    await conn.execute("""
+                        INSERT INTO signal_user_notes (signal_id, user_id, note)
+                        VALUES ($1, $2, $3)
+                        ON CONFLICT (signal_id, user_id)
+                        DO UPDATE SET note = EXCLUDED.note, updated_at = NOW()
+                    """, signal_id, int(message.from_user.id), note)
+                    await conn.execute("""
+                        UPDATE signal_user_actions SET note = $1, updated_at = NOW()
+                        WHERE signal_id = $2 AND user_id = $3
+                    """, note, signal_id, int(message.from_user.id))
+                elif kind == "QUANTITY":
+                    await conn.execute("""
+                        UPDATE signal_user_actions
+                        SET actual_quantity = $1, updated_at = NOW()
+                        WHERE signal_id = $2 AND user_id = $3
+                    """, quantity, signal_id, int(message.from_user.id))
+                    pnl_result = await _recalculate_user_realized_pnl(conn, signal_id, int(message.from_user.id))
+                elif kind == "COSTS":
+                    await conn.execute("""
+                        UPDATE signal_user_actions
+                        SET entry_fee_usd = $1, exit_fee_usd = $2,
+                            funding_fee_usd = $3, updated_at = NOW()
+                        WHERE signal_id = $4 AND user_id = $5
+                    """, *costs, signal_id, int(message.from_user.id))
+                    pnl_result = await _recalculate_user_realized_pnl(conn, signal_id, int(message.from_user.id))
+                elif kind == "EXIT":
+                    trade = await conn.fetchrow("""
+                        SELECT a.actual_entry_price, s.direction, s.stop_loss
+                        FROM signal_user_actions a JOIN signals s ON s.id = a.signal_id
+                        WHERE a.signal_id = $1 AND a.user_id = $2 FOR UPDATE
+                    """, signal_id, int(message.from_user.id))
+                    realized_r = calculate_realized_r(
+                        trade["direction"], trade["actual_entry_price"], price, trade["stop_loss"]
+                    )
+                    await conn.execute("""
+                        UPDATE signal_user_actions
+                        SET exit_price = $1, realized_r = $2, closed_at = NOW(), updated_at = NOW()
+                        WHERE signal_id = $3 AND user_id = $4 AND closed_at IS NULL
+                    """, price, realized_r, signal_id, int(message.from_user.id))
+                    pnl_result = await _recalculate_user_realized_pnl(conn, signal_id, int(message.from_user.id))
+                await conn.execute("""
+                    DELETE FROM signal_user_prompts WHERE prompt_message_id = $1 AND user_id = $2
+                """, message.reply_to_message.message_id, int(message.from_user.id))
+        if kind == "ENTRY":
+            entry_markup = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="📦 Указать количество", callback_data=f"signal_quantity:{signal_id}")],
+                [InlineKeyboardButton(text="💸 Комиссии и funding", callback_data=f"signal_costs:{signal_id}")],
+                [InlineKeyboardButton(text="🏁 Закрыть сделку", callback_data=f"signal_close:{signal_id}")],
+            ])
+            await message.reply(f"Вход сохранён: <b>{price:,.8g}</b>.", reply_markup=entry_markup)
+        elif kind == "NOTE":
+            await message.reply("Заметка сохранена в журнале.")
+        elif kind == "QUANTITY":
+            await message.reply("Фактическое количество сохранено." + (
+                f"\nЧистый результат: <b>{pnl_result.net_pnl_usd:+.2f} USDT ({pnl_result.pnl_pct_of_capital:+.2f}%)</b>."
+                if pnl_result else ""
+            ))
+        elif kind == "COSTS":
+            await message.reply("Комиссии и funding сохранены." + (
+                f"\nЧистый результат: <b>{pnl_result.net_pnl_usd:+.2f} USDT ({pnl_result.pnl_pct_of_capital:+.2f}%)</b>."
+                if pnl_result else "\nПосле закрытия и указания количества бот сможет рассчитать чистый PnL."
+            ))
+        else:
+            result_text = f"{realized_r:+.2f}R" if realized_r is not None else "R не рассчитан: проверь стоп сигнала"
+            pnl_text = (
+                f"\nЧистый PnL: <b>{pnl_result.net_pnl_usd:+.2f} USDT ({pnl_result.pnl_pct_of_capital:+.2f}%)</b>."
+                if pnl_result else "\nДля расчёта PnL добавь фактическое количество и комиссии."
+            )
+            await message.reply(
+                f"Сделка закрыта по цене <b>{price:,.8g}</b>. Результат: <b>{result_text}</b>." + pnl_text
+            )
+    except Exception:
+        logging.exception("Could not process signal journal reply")
+        await message.reply("Не удалось сохранить запись. Проверь журнал или попробуй ещё раз.")
+
+
+def _risk_keyboard(user_id: int, market: str | None = None):
+    rows = [
+        [InlineKeyboardButton(text="💰 Капитал", callback_data="risk_edit:CAPITAL"),
+         InlineKeyboardButton(text="🎯 Риск на сделку", callback_data="risk_edit:RISK_PCT")],
+        [InlineKeyboardButton(text="🛑 Дневной лимит", callback_data="risk_edit:DAILY_LOSS"),
+         InlineKeyboardButton(text="⚖️ Плечо", callback_data="risk_edit:LEVERAGE")],
+        [InlineKeyboardButton(text="Spot", callback_data="risk_market:spot"),
+         InlineKeyboardButton(text="Perpetual", callback_data="risk_market:perpetual")],
+        [InlineKeyboardButton(text="🔔 Включить / выключить мониторинг", callback_data="risk_monitor:toggle")],
+        [InlineKeyboardButton(text="🏠 Терминал", callback_data="back")],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def _render_user_risk(user_id: int) -> str:
+    if _DB_POOL is None:
+        return "🛡 <b>МОЙ РИСК</b>\n\nPostgreSQL не подключён — настройки не сохранены."
+    async with _DB_POOL.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT capital, risk_pct, max_daily_loss_pct, market, leverage, monitor_enabled FROM user_risk_settings WHERE user_id = $1",
+            user_id,
+        )
+        today_pnl = await conn.fetchval("""
+            SELECT COALESCE(SUM(realized_pnl_usd), 0)
+            FROM signal_user_actions
+            WHERE user_id = $1
+              AND closed_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+        """, user_id)
+    if not row:
+        row = {"capital": None, "risk_pct": None, "max_daily_loss_pct": None, "market": None, "leverage": 1, "monitor_enabled": False}
+    fmt = lambda value, suffix="": (f"{float(value):,.4g}{suffix}" if value is not None else "не задано")
+    market_label = {"spot": "Spot", "perpetual": "Perpetual"}.get(row["market"], "не выбран")
+    daily_amount = (
+        float(row["capital"]) * float(row["max_daily_loss_pct"]) / 100
+        if row["capital"] is not None and row["max_daily_loss_pct"] is not None else None
+    )
+    daily_pnl = float(today_pnl or 0)
+    remaining_loss_budget = max(0.0, daily_amount - max(0.0, -daily_pnl)) if daily_amount is not None else None
+    return "\n".join([
+        "🛡 <b>МОЙ РИСК</b>",
+        "<i>Персональные настройки хранятся отдельно для твоего Telegram ID</i>",
+        "",
+        f"Капитал: <b>{fmt(row['capital'])}</b>",
+        f"Риск на сделку: <b>{fmt(row['risk_pct'], '%')}</b>",
+        f"Дневной лимит убытка: <b>{fmt(row['max_daily_loss_pct'], '%')}</b>" +
+        (f" · {daily_amount:,.2f} USDT" if daily_amount is not None else ""),
+        f"Результат закрытых сделок сегодня (UTC): <b>{daily_pnl:+.2f} USDT</b>",
+        f"Остаток дневного лимита: <b>{remaining_loss_budget:,.2f} USDT</b>" if remaining_loss_budget is not None else "Остаток дневного лимита: не задан",
+        f"Рынок: <b>{market_label}</b>",
+        f"Плечо для расчёта: <b>{fmt(row['leverage'], 'x')}</b>",
+        f"Мониторинг открытых сделок: <b>{'включён' if row['monitor_enabled'] else 'выключен'}</b>",
+        "При включении бот предупредит при приближении к стопу/тейку (0,25R) и при достижении уровня.",
+        "Уведомления не закрывают позицию и не подтверждают исполнение ордера на бирже.",
+        "",
+        "Укажи параметры кнопками ниже. Пока капитал, риск и рынок не заданы, объём позиции не рассчитывается.",
+        "Размер позиции будет считаться от расстояния до стопа. Плечо меняет оценку маржи, но не допустимый убыток.",
+        "Дневной лимит останавливает новые расчёты позиции только после достижения порога по закрытым сделкам из журнала.",
+        "Открытый плавающий PnL, незаписанные сделки и будущие комиссии в этот контроль не входят — это не биржевой защитный лимит.",
+        "Расчёт предварительный: без комиссий, funding, проскальзывания и биржевых шагов количества.",
+    ])
+
+
+@router.callback_query(F.data == "risk")
+async def cb_risk(callback: CallbackQuery):
+    await callback.answer()
+    user_id = int(callback.from_user.id)
+    await callback.message.edit_text(await _render_user_risk(user_id), reply_markup=_risk_keyboard(user_id))
+
+
+@router.callback_query(F.data.startswith("risk_edit:"))
+async def cb_risk_edit(callback: CallbackQuery):
+    if _DB_POOL is None or callback.from_user is None:
+        await callback.answer("Хранилище недоступно.", show_alert=True)
+        return
+    kind = callback.data.split(":", 1)[1]
+    prompts = {
+        "CAPITAL": ("Введи размер капитала в USDT (например, 1000).", "Капитал USDT"),
+        "RISK_PCT": ("Введи риск на одну сделку в процентах (например, 0.5). Допустимо больше 0 и не более 5%.", "Риск %"),
+        "DAILY_LOSS": ("Введи максимальный дневной убыток в процентах от капитала (например, 2). Допустимо больше 0 и не более 20%.", "Дневной лимит %"),
+        "LEVERAGE": ("Введи плечо для расчёта Perpetual (например, 3). На этапе тестирования допустимо от 1 до 5.", "Плечо"),
+    }
+    if kind not in prompts:
+        await callback.answer("Неизвестный параметр.", show_alert=True)
+        return
+    if kind == "LEVERAGE":
+        async with _DB_POOL.acquire() as conn:
+            current_market = await conn.fetchval(
+                "SELECT market FROM user_risk_settings WHERE user_id = $1",
+                int(callback.from_user.id),
+            )
+        if current_market == "spot":
+            await callback.answer("Для Spot плечо не используется — расчёт остаётся 1x.", show_alert=True)
+            return
+    prompt = await callback.message.answer(
+        prompts[kind][0],
+        reply_markup=ForceReply(selective=True, input_field_placeholder=prompts[kind][1]),
+    )
+    async with _DB_POOL.acquire() as conn:
+        await conn.execute("""
+            INSERT INTO user_risk_prompts (prompt_message_id, user_id, kind)
+            VALUES ($1, $2, $3)
+            ON CONFLICT (prompt_message_id, user_id) DO NOTHING
+        """, prompt.message_id, int(callback.from_user.id), kind)
+    await callback.answer("Жду значение.")
+
+
+@router.callback_query(F.data == "risk_monitor:toggle")
+async def cb_risk_monitor_toggle(callback: CallbackQuery):
+    if _DB_POOL is None or callback.from_user is None:
+        await callback.answer("Хранилище недоступно.", show_alert=True)
+        return
+    user_id = int(callback.from_user.id)
+    async with _DB_POOL.acquire() as conn:
+        current = await conn.fetchval(
+            "SELECT monitor_enabled FROM user_risk_settings WHERE user_id = $1",
+            user_id,
+        )
+        enabled = not bool(current)
+        await conn.execute("""
+            INSERT INTO user_risk_settings (user_id, monitor_enabled)
+            VALUES ($1, $2)
+            ON CONFLICT (user_id) DO UPDATE SET
+                monitor_enabled = EXCLUDED.monitor_enabled,
+                updated_at = NOW()
+        """, user_id, enabled)
+        if not enabled:
+            await conn.execute("""
+                UPDATE signal_user_actions
+                SET last_monitor_alert = NULL, last_monitor_alert_at = NULL
+                WHERE user_id = $1 AND closed_at IS NULL
+            """, user_id)
+    await callback.answer("Мониторинг включён." if enabled else "Мониторинг выключен.")
+    await callback.message.edit_text(
+        await _render_user_risk(user_id),
+        reply_markup=_risk_keyboard(user_id),
+    )
+
+
+@router.callback_query(F.data.startswith("risk_market:"))
+async def cb_risk_market(callback: CallbackQuery):
+    if _DB_POOL is None or callback.from_user is None:
+        await callback.answer("Хранилище недоступно.", show_alert=True)
+        return
+    market = callback.data.split(":", 1)[1]
+    if market not in ("spot", "perpetual"):
+        await callback.answer("Неизвестный рынок.", show_alert=True)
+        return
+    async with _DB_POOL.acquire() as conn:
+        await conn.execute("""
+            INSERT INTO user_risk_settings (user_id, market)
+            VALUES ($1, $2)
+            ON CONFLICT (user_id) DO UPDATE SET market = EXCLUDED.market,
+                leverage = CASE WHEN EXCLUDED.market = 'spot' THEN 1 ELSE user_risk_settings.leverage END,
+                updated_at = NOW()
+        """, int(callback.from_user.id), market)
+    await callback.answer("Рынок сохранён.")
+    await callback.message.edit_text(
+        await _render_user_risk(int(callback.from_user.id)),
+        reply_markup=_risk_keyboard(int(callback.from_user.id), market),
+    )
+
+
+@router.callback_query(F.data.startswith("journal"))
+async def cb_journal(callback: CallbackQuery):
+    await callback.answer()
+    filter_key = callback.data.split(":", 1)[1] if ":" in callback.data else "all"
+    filter_sql = {
+        "all": "TRUE",
+        "open": "a.decision = 'ENTERED' AND a.actual_entry_price IS NOT NULL AND a.closed_at IS NULL",
+        "closed": "a.decision = 'ENTERED' AND a.closed_at IS NOT NULL",
+        "skipped": "a.decision = 'SKIPPED'",
+    }.get(filter_key, "TRUE")
+    filter_title = {"all": "Все", "open": "Открытые", "closed": "Закрытые", "skipped": "Пропущенные"}.get(filter_key, "Все")
+    lines = ["📒 <b>ЖУРНАЛ СДЕЛОК</b>", f"<i>Фильтр: {filter_title}</i>", ""]
+    builder = InlineKeyboardBuilder()
+    if _DB_POOL is None:
+        lines.append("⚠️ PostgreSQL пока не подключён.")
+    else:
+        try:
+            async with _DB_POOL.acquire() as conn:
+                rows = await conn.fetch("""
+                    SELECT s.id, s.coin, s.direction, s.status, s.entry_price, s.stop_loss,
+                           s.take_profit, s.result_r, s.created_at, s.closed_at,
+                           a.decision AS user_decision, a.note AS action_note,
+                           a.actual_entry_price, a.actual_quantity, a.exit_price AS user_exit_price,
+                           a.realized_r AS user_realized_r, a.realized_pnl_usd,
+                           a.realized_pnl_pct, a.closed_at AS user_closed_at,
+                           n.note AS user_note
+                    FROM signals s
+                    LEFT JOIN signal_user_actions a
+                      ON a.signal_id = s.id AND a.user_id = $1
+                    LEFT JOIN signal_user_notes n
+                      ON n.signal_id = s.id AND n.user_id = $1
+                    WHERE s.source = 'live' AND {filter_sql}
+                    ORDER BY s.created_at DESC LIMIT 12
+                """.format(filter_sql=filter_sql), int(callback.from_user.id) if callback.from_user else 0)
+            if not rows:
+                lines.append("Записей пока нет. Новые live-сигналы появятся здесь автоматически.")
+            for row in rows:
+                direction = str(row["direction"]).upper()
+                emoji = "🟢" if direction == "LONG" else "🔴"
+                status = str(row["status"]).upper()
+                result = format_journal_outcome(
+                    row["result_r"], row["user_realized_r"],
+                    row["realized_pnl_usd"], row["realized_pnl_pct"],
+                )
+                stamp = row["user_closed_at"] or row["created_at"]
+                date = stamp.strftime("%d.%m %H:%M UTC") if stamp else "время н/д"
+                decision = {
+                    "ENTERED": "✅ Ты отметил, что вошёл",
+                    "SKIPPED": "⏭ Ты пропустил этот сигнал",
+                }.get(row["user_decision"], "— Решение пока не отмечено")
+                lines.append(
+                    f"{emoji} <b>{row['coin']} {direction}</b> · {html.escape(status)}{result}\n"
+                    f"Сигнал: {_format_price(row['entry_price'])} · SL {_format_price(row['stop_loss'])} · "
+                    f"TP {_format_price(row['take_profit'])}\n"
+                    f"Твой вход: {_format_price(row['actual_entry_price'])} · выход: {_format_price(row['user_exit_price'])}\n"
+                    f"Количество: {_format_price(row['actual_quantity'])} · {decision}"
+
+                    + f"\n<i>{date}</i>"
+                )
+                if row["user_decision"] == "ENTERED" and row["actual_entry_price"] is not None:
+                    builder.row(
+                        InlineKeyboardButton(text=f"📦 {row['coin']} · объём", callback_data=f"signal_quantity:{row['id']}"),
+                        InlineKeyboardButton(text=f"💸 {row['coin']} · расходы", callback_data=f"signal_costs:{row['id']}"),
+                    )
+                if row["user_note"]:
+                    lines.append("Заметка: " + html.escape(str(row["user_note"])))
+                lines.append("")
+        except Exception:
+            logging.exception("Could not render live journal")
+            lines.append("❌ Не удалось загрузить журнал из PostgreSQL.")
+    builder.row(
+        InlineKeyboardButton(text="Все", callback_data="journal:all"),
+        InlineKeyboardButton(text="Открытые", callback_data="journal:open"),
+    )
+    builder.row(
+        InlineKeyboardButton(text="Закрытые", callback_data="journal:closed"),
+        InlineKeyboardButton(text="Пропущенные", callback_data="journal:skipped"),
+    )
+    builder.row(
+        InlineKeyboardButton(text="🌐 Рынок", callback_data="market"),
+        InlineKeyboardButton(text="🎯 Сигналы", callback_data="signals"),
+    )
+    builder.row(
+        InlineKeyboardButton(text="📈 Аналитика", callback_data="analytics"),
+        InlineKeyboardButton(text="🏠 Терминал", callback_data="back"),
+    )
+    await callback.message.edit_text("\n".join(lines), reply_markup=builder.as_markup())
+
+
+def _format_price(value):
+    if value is None:
+        return "—"
+    try:
+        number = float(value)
+        return f"{number:,.6g}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+async def render_personal_analytics(user_id: int, days: int | None = 30) -> str:
+    """Summarise only the calling user's manually recorded live trades."""
+    if _DB_POOL is None:
+        return "📊 <b>Моя аналитика</b>\n\n❌ PostgreSQL не подключён."
+    period = "За всё время" if days is None else f"За последние {days} дней"
+    try:
+        async with _DB_POOL.acquire() as conn:
+            totals = await conn.fetchrow("""
+                SELECT
+                    COUNT(*) FILTER (WHERE a.decision = 'ENTERED' AND a.closed_at IS NOT NULL) AS closed_count,
+                    COUNT(*) FILTER (WHERE a.decision = 'ENTERED' AND a.closed_at IS NOT NULL
+                                     AND a.realized_pnl_usd IS NOT NULL) AS measured_count,
+                    COUNT(*) FILTER (WHERE a.decision = 'ENTERED' AND a.actual_entry_price IS NOT NULL
+                                     AND a.closed_at IS NULL) AS open_count,
+                    COUNT(*) FILTER (WHERE a.decision = 'SKIPPED') AS skipped_count,
+                    COUNT(*) FILTER (WHERE a.realized_pnl_usd > 0) AS wins,
+                    COUNT(*) FILTER (WHERE a.realized_pnl_usd < 0) AS losses,
+                    COALESCE(SUM(a.realized_pnl_usd), 0) AS net_pnl,
+                    COALESCE(SUM(a.realized_pnl_usd) FILTER (WHERE a.realized_pnl_usd > 0), 0) AS gross_profit,
+                    COALESCE(SUM(a.realized_pnl_usd) FILTER (WHERE a.realized_pnl_usd < 0), 0) AS gross_loss,
+                    AVG(a.realized_r) FILTER (WHERE a.realized_r IS NOT NULL) AS avg_r,
+                    AVG(a.realized_pnl_pct) FILTER (WHERE a.realized_pnl_pct IS NOT NULL) AS avg_pct
+                FROM signal_user_actions a
+                JOIN signals s ON s.id = a.signal_id
+                WHERE a.user_id = $1 AND s.source = 'live'
+                  AND ($2::int IS NULL OR COALESCE(a.closed_at, a.updated_at) >= NOW() - ($2 * INTERVAL '1 day'))
+            """, user_id, days)
+            by_coin = await conn.fetch("""
+                SELECT s.coin,
+                       COUNT(*) FILTER (WHERE a.realized_pnl_usd IS NOT NULL) AS measured,
+                       COALESCE(SUM(a.realized_pnl_usd), 0) AS net_pnl,
+                       COUNT(*) FILTER (WHERE a.realized_pnl_usd > 0) AS wins
+                FROM signal_user_actions a
+                JOIN signals s ON s.id = a.signal_id
+                WHERE a.user_id = $1 AND s.source = 'live'
+                  AND a.closed_at IS NOT NULL AND a.realized_pnl_usd IS NOT NULL
+                  AND ($2::int IS NULL OR a.closed_at >= NOW() - ($2 * INTERVAL '1 day'))
+                GROUP BY s.coin
+                ORDER BY net_pnl DESC
+                LIMIT 5
+            """, user_id, days)
+            by_direction = await conn.fetch("""
+                SELECT s.direction, COUNT(*) AS trades,
+                       COALESCE(SUM(a.realized_pnl_usd), 0) AS net_pnl,
+                       COUNT(*) FILTER (WHERE a.realized_pnl_usd > 0) AS wins
+                FROM signal_user_actions a
+                JOIN signals s ON s.id = a.signal_id
+                WHERE a.user_id = $1 AND s.source = 'live'
+                  AND a.closed_at IS NOT NULL AND a.realized_pnl_usd IS NOT NULL
+                  AND ($2::int IS NULL OR a.closed_at >= NOW() - ($2 * INTERVAL '1 day'))
+                GROUP BY s.direction
+                ORDER BY s.direction
+            """, user_id, days)
+        closed = int(totals["closed_count"] or 0)
+        measured = int(totals["measured_count"] or 0)
+        wins, losses = int(totals["wins"] or 0), int(totals["losses"] or 0)
+        decided = wins + losses
+        win_rate = wins / decided * 100 if decided else None
+        gross_profit = float(totals["gross_profit"] or 0)
+        gross_loss = float(totals["gross_loss"] or 0)
+        profit_factor = gross_profit / abs(gross_loss) if gross_loss < 0 else (float("inf") if gross_profit > 0 else None)
+        profit_factor_text = "∞*" if math.isinf(profit_factor or 0) else (f"{profit_factor:.2f}" if profit_factor is not None else "—")
+        fmt = lambda value: f"{float(value):+.2f}" if value is not None else "—"
+        lines = [
+            "📊 <b>МОЯ АНАЛИТИКА</b>",
+            f"<i>{period} · только твои записи</i>",
+            "",
+            f"Закрыто сделок: <b>{closed}</b> · с полным PnL: <b>{measured}</b>",
+            f"Открыто в журнале: <b>{int(totals['open_count'] or 0)}</b> · пропущено: <b>{int(totals['skipped_count'] or 0)}</b>",
+            f"Победы / убытки: <b>{wins} / {losses}</b>",
+            f"Win rate: <b>{win_rate:.1f}%</b>" if win_rate is not None else "Win rate: —",
+            f"Чистый PnL: <b>{fmt(totals['net_pnl'])} USDT</b>",
+            f"Profit Factor: <b>{profit_factor_text}</b>" + (" (нет убыточных сделок)" if profit_factor_text == "∞*" else ""),
+            f"Средний результат: <b>{fmt(totals['avg_r'])}R</b> · {fmt(totals['avg_pct'])}%",
+            "",
+            "<b>По монетам</b>",
+        ]
+        if by_coin:
+            lines.extend(
+                f"• {html.escape(str(row['coin']))}: {int(row['measured'])} сделок · {fmt(row['net_pnl'])} USDT"
+                for row in by_coin
+            )
+        else:
+            lines.append("Пока нет закрытых сделок с рассчитанным PnL.")
+        lines.extend(["", "<b>По направлению</b>"])
+        if by_direction:
+            lines.extend(
+                f"• {row['direction']}: {int(row['trades'])} сделок · {fmt(row['net_pnl'])} USDT · побед {int(row['wins'])}"
+                for row in by_direction
+            )
+        else:
+            lines.append("Недостаточно данных.")
+        if closed > measured:
+            lines.extend(["", f"⚠️ {closed - measured} закрытых сделок без полного PnL не входят в Win rate и Profit Factor."])
+        lines.extend(["", "Статистика основана на данных, которые ты сам внёс в журнал; пропущенные комиссии и незаполненные сделки искажают результат."])
+        return "\n".join(lines)[:3900]
+    except Exception:
+        logging.exception("render_personal_analytics failed")
+        return "📊 <b>Моя аналитика</b>\n\n❌ Не удалось прочитать личную статистику."
+
+
+@router.callback_query(F.data.startswith("analytics"))
+async def cb_analytics(callback: CallbackQuery):
+    user_id = int(callback.from_user.id) if callback.from_user else 0
+    days = None
+    if ":" in callback.data:
+        key = callback.data.split(":", 1)[1]
+        days = {"7": 7, "30": 30, "all": None, "strategy": -1}.get(key, 30)
+    if days == -1:
+        await callback.answer()
+        await callback.message.edit_text(await render_stats(), reply_markup=section_keyboard())
+        return
+    await callback.answer()
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(text="7 дней", callback_data="analytics:7"),
+        InlineKeyboardButton(text="30 дней", callback_data="analytics:30"),
+        InlineKeyboardButton(text="Всё время", callback_data="analytics:all"),
+    )
+    builder.row(
+        InlineKeyboardButton(text="📊 Статистика стратегии", callback_data="analytics:strategy"),
+        InlineKeyboardButton(text="📒 Журнал", callback_data="journal"),
+    )
+    builder.row(InlineKeyboardButton(text="🏠 Терминал", callback_data="back"))
+    await callback.message.edit_text(
+        await render_personal_analytics(user_id, days),
+        reply_markup=builder.as_markup(),
+    )
+
+
+@router.callback_query(F.data == "settings")
+async def cb_settings(callback: CallbackQuery):
+    await callback.message.edit_text(render_settings_page(), reply_markup=section_keyboard())
+    await callback.answer()
+
+
 @router.callback_query(F.data == "back")
 async def cb_back(callback: CallbackQuery):
     states = get_all_states()
@@ -2514,11 +3508,11 @@ async def cb_demo_info(callback: CallbackQuery):
         "🎮 <b>Демо-сделки BingX</b>\n\n"
         "Подключение ещё не выполнено. Планируем использовать только USDⓈ-M Perpetual Demo (VST), "
         "отдельно от реального счёта.\n\n"
-        "После настройки бот сможет открывать виртуальные позиции по сигналам, "
-        "выставлять защитные стоп и тейк, проверять исполнение и записывать комиссии и результат.\n\n"
-        "🔒 Нужен отдельный API-ключ с разрешением на фьючерсную торговлю в демо-среде. "
-        "Ключ и секрет добавляются только в защищённые переменные Render — не отправляй их в чат. "
-        "Разрешение на вывод средств не требуется."
+        "Это следующий этап проекта, не активная функция. Сначала завершим проверку сигналов и риск-менеджера, "
+        "затем отдельно подключим только демо-среду VST и проверим выставление защитных ордеров.\n\n"
+        "🔒 На текущем этапе API-ключи не нужны. Если перейдём к демо, понадобится отдельный ключ "
+        "с разрешением на торговлю только в демо-среде; ключи нельзя отправлять в чат. "
+        "Доступа к выводу средств не будет."
     )
     await callback.message.edit_text(text, reply_markup=more_keyboard())
     await callback.answer()
@@ -2683,6 +3677,263 @@ async def start_web_server():
     logging.info(f"Web server started on port {port}")
 
 
+async def ensure_personal_tables(conn) -> None:
+    """Create per-user journal and risk settings tables; safe to run repeatedly."""
+    # Личные решения пользователя по сигналам не меняют общий статус сетапа.
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS signal_user_actions (
+            signal_id BIGINT NOT NULL REFERENCES signals(id) ON DELETE CASCADE,
+            user_id BIGINT NOT NULL,
+            decision TEXT NOT NULL CHECK (decision IN ('ENTERED', 'SKIPPED')),
+            note TEXT,
+            actual_entry_price DOUBLE PRECISION,
+            market_at_entry TEXT CHECK (market_at_entry IN ('spot', 'perpetual')),
+            last_monitor_alert TEXT,
+            last_monitor_alert_at TIMESTAMPTZ,
+            capital_at_entry DOUBLE PRECISION,
+            actual_quantity DOUBLE PRECISION,
+            entry_fee_usd DOUBLE PRECISION,
+            exit_fee_usd DOUBLE PRECISION,
+            funding_fee_usd DOUBLE PRECISION,
+            realized_pnl_usd DOUBLE PRECISION,
+            realized_pnl_pct DOUBLE PRECISION,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (signal_id, user_id)
+        )
+    """)
+    await conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_signal_user_actions_user
+        ON signal_user_actions (user_id, updated_at DESC)
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS exit_price DOUBLE PRECISION
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS realized_r DOUBLE PRECISION
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS market_at_entry TEXT
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS last_monitor_alert TEXT
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS last_monitor_alert_at TIMESTAMPTZ
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS capital_at_entry DOUBLE PRECISION
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS actual_quantity DOUBLE PRECISION
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS entry_fee_usd DOUBLE PRECISION
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS exit_fee_usd DOUBLE PRECISION
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS funding_fee_usd DOUBLE PRECISION
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS realized_pnl_usd DOUBLE PRECISION
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_actions ADD COLUMN IF NOT EXISTS realized_pnl_pct DOUBLE PRECISION
+    """)
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS signal_user_notes (
+            signal_id BIGINT NOT NULL REFERENCES signals(id) ON DELETE CASCADE,
+            user_id BIGINT NOT NULL,
+            note TEXT NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (signal_id, user_id)
+        )
+    """)
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS signal_user_prompts (
+            prompt_message_id BIGINT NOT NULL,
+            user_id BIGINT NOT NULL,
+            signal_id BIGINT NOT NULL REFERENCES signals(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL CHECK (kind IN ('ENTRY', 'NOTE', 'EXIT', 'QUANTITY', 'COSTS')),
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (prompt_message_id, user_id)
+        )
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_prompts DROP CONSTRAINT IF EXISTS signal_user_prompts_kind_check
+    """)
+    await conn.execute("""
+        ALTER TABLE signal_user_prompts ADD CONSTRAINT signal_user_prompts_kind_check
+        CHECK (kind IN ('ENTRY', 'NOTE', 'EXIT', 'QUANTITY', 'COSTS'))
+    """)
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS user_risk_settings (
+            user_id BIGINT PRIMARY KEY,
+            capital DOUBLE PRECISION,
+            risk_pct DOUBLE PRECISION,
+            max_daily_loss_pct DOUBLE PRECISION,
+            market TEXT CHECK (market IN ('spot', 'perpetual')),
+            monitor_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+            leverage DOUBLE PRECISION NOT NULL DEFAULT 1,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    """)
+    await conn.execute("""
+        ALTER TABLE user_risk_settings ADD COLUMN IF NOT EXISTS monitor_enabled BOOLEAN NOT NULL DEFAULT FALSE
+    """)
+    # Keep previously saved settings within the agreed research limit.
+    await conn.execute("""
+        UPDATE user_risk_settings SET leverage = 5, updated_at = NOW()
+        WHERE leverage > 5
+    """)
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS user_risk_prompts (
+            prompt_message_id BIGINT NOT NULL,
+            user_id BIGINT NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('CAPITAL', 'RISK_PCT', 'DAILY_LOSS', 'LEVERAGE')),
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (prompt_message_id, user_id)
+        )
+    """)
+
+
+
+async def fetch_current_market_price(coin: str, market: str) -> float | None:
+    """Fetch a fresh public BingX last price for the selected market."""
+    coin = str(coin).upper()
+    if coin not in BINGX_SYMBOL or market not in ("spot", "perpetual"):
+        return None
+    path = (
+        "/openApi/spot/v2/ticker/price"
+        if market == "spot"
+        else "/openApi/swap/v1/ticker/price"
+    )
+    payload = await _get_json(f"{BINGX_BASE}{path}", {"symbol": BINGX_SYMBOL[coin]})
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if isinstance(data, list):
+        data_rows = [row for row in data if isinstance(row, dict)]
+        item = next(
+            (row for row in data_rows if row.get("symbol") == BINGX_SYMBOL[coin]),
+            data_rows[0] if data_rows else None,
+        )
+    elif isinstance(data, dict):
+        item = data
+    else:
+        item = None
+    if not isinstance(item, dict):
+        return None
+    try:
+        price = float(item.get("price"))
+        timestamp = item.get("timestamp", item.get("time"))
+        if not math.isfinite(price) or price <= 0:
+            return None
+        if timestamp is not None:
+            timestamp = int(timestamp)
+            if timestamp > 0 and abs(int(time.time() * 1000) - timestamp) > 60_000:
+                return None
+        return price
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+async def monitor_user_trades() -> None:
+    """Send per-user warnings when a manually entered trade nears or touches SL/TP."""
+    if _DB_POOL is None or _BOT is None:
+        return
+    async with _DB_POOL.acquire() as conn:
+        rows = await conn.fetch("""
+            SELECT a.signal_id, a.user_id, a.actual_entry_price, a.last_monitor_alert,
+                   s.coin, s.direction, s.stop_loss, s.take_profit,
+                   COALESCE(a.market_at_entry, r.market) AS market
+            FROM signal_user_actions a
+            JOIN signals s ON s.id = a.signal_id
+            LEFT JOIN user_risk_settings r ON r.user_id = a.user_id
+            WHERE a.decision = 'ENTERED'
+              AND a.actual_entry_price IS NOT NULL
+              AND a.closed_at IS NULL
+              AND COALESCE(a.market_at_entry, r.market) IN ('spot', 'perpetual')
+              AND r.monitor_enabled IS TRUE
+            ORDER BY a.updated_at DESC
+            LIMIT 200
+        """)
+    pairs = list(dict.fromkeys(
+        (str(row["coin"]).upper(), str(row["market"])) for row in rows
+    ))
+    pair_prices = await asyncio.gather(
+        *(fetch_current_market_price(coin, market) for coin, market in pairs)
+    )
+    price_cache = dict(zip(pairs, pair_prices))
+    for row in rows:
+        coin = str(row["coin"]).upper()
+        market = str(row["market"])
+        current_price = price_cache.get((coin, market))
+        if current_price is None:
+            continue
+        try:
+            state = classify_trade_price_state(
+                row["direction"],
+                row["actual_entry_price"],
+                row["stop_loss"],
+                row["take_profit"],
+                current_price,
+            )
+        except (TypeError, ValueError):
+            logging.warning("Skipping malformed manual trade monitor row: signal_id=%s user_id=%s",
+                            row["signal_id"], row["user_id"])
+            continue
+
+        previous_state = row["last_monitor_alert"]
+        if state == previous_state:
+            continue
+        if state == "CLEAR":
+            if previous_state is not None:
+                async with _DB_POOL.acquire() as conn:
+                    await conn.execute("""
+                        UPDATE signal_user_actions
+                        SET last_monitor_alert = NULL, last_monitor_alert_at = NULL
+                        WHERE signal_id = $1 AND user_id = $2 AND closed_at IS NULL
+                    """, row["signal_id"], row["user_id"])
+            continue
+
+        labels = {
+            "STOP_HIT": ("⛔ Стоп-уровень достигнут", "Цена достигла или прошла стоп. Проверь фактическое исполнение на бирже."),
+            "TARGET_HIT": ("🎯 Целевой уровень достигнут", "Цена достигла или прошла тейк. Проверь фактическое исполнение на бирже."),
+            "NEAR_STOP": ("⚠️ Цена приблизилась к стопу", "Риск по позиции вырос: цена находится в пределах 0,25R от стопа."),
+            "NEAR_TARGET": ("🔔 Цена приблизилась к тейку", "Цена находится в пределах 0,25R от целевого уровня."),
+        }
+        title, detail = labels[state]
+        message_text = (
+            f"{title} · <b>{html.escape(coin)} {html.escape(str(row['direction']))}</b>\n"
+            f"Сделка из журнала #{int(row['signal_id'])} · {market.upper()}\n"
+            f"Текущая цена BingX: <code>{current_price:.8g}</code>\n"
+            f"{detail}\n"
+            "Бот не закрывает позицию и не подтверждает исполнение ордера. Проверь биржу и внеси фактическую цену выхода в журнал."
+        )
+        try:
+            await _BOT.send_message(
+                chat_id=int(row["user_id"]),
+                text=message_text,
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(text="📈 Открыть в TradingView", url=tradingview_chart_url(coin, market))
+                ], [
+                    InlineKeyboardButton(text="📒 Открыть журнал", callback_data="journal:open")
+                ]]),
+            )
+            async with _DB_POOL.acquire() as conn:
+                await conn.execute("""
+                    UPDATE signal_user_actions
+                    SET last_monitor_alert = $1, last_monitor_alert_at = NOW()
+                    WHERE signal_id = $2 AND user_id = $3 AND closed_at IS NULL
+                """, state, row["signal_id"], row["user_id"])
+        except Exception:
+            logging.exception("Could not send manual trade monitor alert: signal_id=%s user_id=%s",
+                              row["signal_id"], row["user_id"])
+
+
 async def init_database() -> None:
     """Подключается к PostgreSQL и создаёт таблицы signals и outbox."""
     global _DB_POOL, _OUTBOX_READY
@@ -2728,6 +3979,7 @@ async def init_database() -> None:
                 CREATE INDEX IF NOT EXISTS idx_signals_status
                 ON signals (status)
             """)
+            await ensure_personal_tables(conn)
             await conn.execute("""
                 ALTER TABLE signals
                 ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'live'
@@ -2968,7 +4220,7 @@ async def cmd_dbindexes(message: Message):
 
 
 async def main():
-    global _SESSION
+    global _SESSION, _BOT
 
     if not BOT_TOKEN:
         raise RuntimeError(
@@ -2981,7 +4233,8 @@ async def main():
     await init_database()
     _SESSION = aiohttp.ClientSession()
 
-    bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    _BOT = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    bot = _BOT
     dp = Dispatcher()
     dp.include_router(router)
 

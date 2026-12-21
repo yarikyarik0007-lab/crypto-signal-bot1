@@ -69,6 +69,9 @@ def format_signal_message(sig: dict) -> str:
         lines.append("⏱ " + " · ".join(
             html.escape(str(x)) for x in (timeframe, signal_time) if x
         ))
+    market_label = sig.get("market_label")
+    if market_label:
+        lines.append("🏦 Рынок: <b>" + html.escape(str(market_label)) + "</b>")
 
     regime = str(sig.get("regime", ""))
     regime_label = {
@@ -102,6 +105,64 @@ def format_signal_message(sig: dict) -> str:
             confirmations.append(f"• {label}: {html.escape(str(value))}")
     if confirmations:
         lines.extend(["", "🧩 <b>ПОДТВЕРЖДЕНИЯ</b>", *confirmations])
+
+    indicators = sig.get("indicators")
+    if isinstance(indicators, dict):
+        metric_labels = (
+            ("rsi", "RSI 15м", ""),
+            ("macd_hist", "MACD hist", ""),
+            ("macd_hist_change", "Изменение MACD hist", ""),
+            ("volume_ratio", "Объём / средний", "×"),
+            ("retest_level", "Уровень ретеста", ""),
+            ("poc", "POC профиля объёма", ""),
+            ("atr_pct", "ATR 15м", "%"),
+            ("ema20_h1", "EMA20 1ч", ""),
+            ("ema50_h1", "EMA50 1ч", ""),
+        )
+        metric_lines = []
+        for key, label, suffix in metric_labels:
+            value = indicators.get(key)
+            if value is None:
+                continue
+            try:
+                number = float(value)
+                if math.isfinite(number):
+                    metric_lines.append(f"• {label}: <code>{number:.6g}{suffix}</code>")
+            except (TypeError, ValueError, OverflowError):
+                continue
+        if metric_lines:
+            lines.extend(["", "📐 <b>ЗНАЧЕНИЯ ИНДИКАТОРОВ</b>", *metric_lines])
+
+    score_items = sig.get("score_items")
+    if isinstance(score_items, list):
+        score_lines = []
+        for item in score_items:
+            if not isinstance(item, dict):
+                continue
+            title = html.escape(str(item.get("title", item.get("key", "Фактор"))))
+            detail = html.escape(str(item.get("detail", "нет данных")))
+            try:
+                points = int(item.get("points", 0))
+            except (TypeError, ValueError, OverflowError):
+                points = 0
+            mark = "✅" if item.get("passed") else "▫️"
+            score_lines.append(f"{mark} {title}: {points} б. · {detail}")
+        if score_lines:
+            lines.extend(["", "🧮 <b>ИЗ ЧЕГО СЛОЖИЛСЯ SCORE</b>", *score_lines])
+
+    news_context = sig.get("news_context")
+    if isinstance(news_context, dict):
+        news_status = str(news_context.get("status", "unavailable"))
+        news_lines = [str(news_context.get("note", "Новостной статус не подтверждён."))]
+        for headline in news_context.get("headlines", [])[:3]:
+            if not isinstance(headline, dict):
+                continue
+            severity = "🚨" if headline.get("severity") == "HIGH" else "📰"
+            source = html.escape(str(headline.get("source", "Источник")))
+            title = html.escape(str(headline.get("title", "")))
+            published = html.escape(str(headline.get("published_at", ""))[:16].replace("T", " "))
+            news_lines.append(f"{severity} {source} · {published} UTC: {title}")
+        lines.extend(["", "🗞 <b>НОВОСТНОЙ ФИЛЬТР</b>", *news_lines])
 
     entry_status = sig.get("entry_status")
     if entry_status:

@@ -125,6 +125,27 @@ class LiveSignalOutcomeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await fetch_historical_klines("BTC-USDT", target=0), [])
         request.assert_not_awaited()
 
+    async def test_current_spot_price_reads_latest_ticker(self):
+        now_ms = int(bot.time.time() * 1000)
+        payload = {"data": [{"symbol": "BTC-USDT", "price": "101.25", "timestamp": now_ms}]}
+        with patch.object(bot, "_get_json", AsyncMock(return_value=payload)) as request:
+            price = await bot.fetch_current_market_price("BTC", "spot")
+        self.assertEqual(price, 101.25)
+        self.assertIn("/openApi/spot/v2/ticker/price", request.await_args.args[0])
+
+    async def test_current_perpetual_price_reads_latest_ticker(self):
+        now_ms = int(bot.time.time() * 1000)
+        payload = {"data": {"symbol": "ETH-USDT", "price": "2025.5", "time": now_ms}}
+        with patch.object(bot, "_get_json", AsyncMock(return_value=payload)) as request:
+            price = await bot.fetch_current_market_price("ETH", "perpetual")
+        self.assertEqual(price, 2025.5)
+        self.assertIn("/openApi/swap/v1/ticker/price", request.await_args.args[0])
+
+    async def test_current_price_rejects_stale_ticker(self):
+        payload = {"data": {"symbol": "BTC-USDT", "price": "101", "time": 1}}
+        with patch.object(bot, "_get_json", AsyncMock(return_value=payload)):
+            self.assertIsNone(await bot.fetch_current_market_price("BTC", "perpetual"))
+
 
 if __name__ == "__main__":
     unittest.main()

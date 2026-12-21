@@ -1,10 +1,23 @@
 """Скальп 15м (лонг и шорт), тренд 1ч. Запуск: python strategy.py"""
 import asyncio, datetime, logging, time
 
+from news_filter import fetch_coin_news
+
 M15, H1 = 900_000, 3_600_000
 FEE = 0.0012         # комиссия вход + выход 0.1% и проскальзывание 0.02%
 DAY_STOP_R = -3.0
 COOLDOWN = 16        # свечей после закрытия (4 часа, как в базе)
+
+
+def resolve_first_entry_candle(outcome_fn, direction, entry, stop, take, candles):
+    """Resolve a 15m setup only against its first complete candle.
+
+    Live signals expire after this entry window. Later candles must never
+    rescue a missed setup in historical tests.
+    """
+    if not candles:
+        return None
+    return outcome_fn(direction, entry, stop, take, candles[0])
 
 
 def apply(g):
@@ -106,6 +119,18 @@ def apply(g):
         return {"direction": "LONG" if d == 1 else "SHORT", "entry_price": price,
                 "sl_price": price - d * dist, "tp_price": price + d * dist * 2, "rr": 2.0,
                 "regime": "TREND_UP" if d == 1 else "TREND_DOWN",
+                "indicators": {
+                    "rsi": float(r),
+                    "macd_hist": float(m["hist"]),
+                    "macd_hist_change": float(m["hist"] - mp["hist"]),
+                    "volume_ratio": float(s["v"] / avg) if avg else None,
+                    "retest_level": float(level),
+                    "poc": float(poc),
+                    "atr": float(atr),
+                    "atr_pct": float(atr / price * 100) if price else None,
+                    "ema20_h1": float(f),
+                    "ema50_h1": float(sl_),
+                },
                 "reason": "15м отскок от уровня, объём, " + ", ".join(names)}
 
     def outcome(direction, entry, stop, take, c):
@@ -126,12 +151,16 @@ def apply(g):
             if not sig:
                 i += 1
                 continue
-            for j in range(i + 1, len(k)):
-                res = outcome(sig["direction"], sig["entry_price"], sig["sl_price"], sig["tp_price"], k[j])
-                if res:
-                    break
-            else:
-                break                              # незакрытую сделку не считаем
+            j = i + 1
+            res = resolve_first_entry_candle(
+                outcome, sig["direction"], sig["entry_price"],
+                sig["sl_price"], sig["tp_price"], k[j:j + 1]
+            )
+            if res is None:
+                # Match live behaviour: the setup expires after its first
+                # complete 15m entry candle if neither SL nor TP was hit.
+                i += 1
+                continue
             score_value = g["score_at_index"](k, i)["score"]
             trades.append({
                 "dir": sig["direction"],
@@ -250,8 +279,25 @@ def apply(g):
                 logging.info("Scalp diagnostic: coin=%s candle=%s result=%s details=%s",
                              coin, last_open, "SIGNAL_FOUND" if sig else "FILTERED", diagnostics)
                 if sig:
+                    news_context = await fetch_coin_news(g.get("_SESSION"), coin)
+                    if news_context.get("block_signal"):
+                        cache.update({
+                            "status": "WAIT",
+                            "news_risk": True,
+                            "news_headlines": news_context.get("headlines", []),
+                        })
+                        logging.warning(
+                            "Signal blocked by fresh high-impact news: coin=%s headlines=%s",
+                            coin, [item.get("title") for item in news_context.get("headlines", [])],
+                        )
+                        continue
+                    sig["news_context"] = news_context
                     sig["coin"] = coin
                     sig["score"] = score_data["score"]
+                    sig["score_items"] = score_data.get("items", [])
+                    # Attach only closed candles used by this signal so the outbox
+                    # can render a self-contained chart without another market request.
+                    sig["chart_candles"] = k[-80:]
                     signal_id = await g["save_live_signal"](sig)
                     if signal_id > 0:
                         cache.update({
@@ -283,9 +329,13 @@ def apply(g):
             first = made // M15 * M15
             if made - first > 200_000:
                 first += M15
-            for c in await closed(row["coin"], 1000):
+            resolved = False
+            candles = await closed(row["coin"], 1000)
+            for c in candles:
                 if c["t"] < first:
                     continue
+                if c["t"] >= first + M15:
+                    break  # only the first full 15m candle belongs to this entry window
                 res = outcome(row["direction"], row["entry_price"], row["stop_loss"], row["take_profit"], c)
                 if not res:
                     continue
@@ -297,14 +347,55 @@ def apply(g):
                         res[0], res[1], when,
                         "STOP_LOSS" if res[0] == "LOSS" else "TAKE_PROFIT",
                         res[2], row["id"])
+                market_cache = g["_MARKET_CACHE"].get(str(row["coin"]).upper())
+                if market_cache is not None:
+                    market_cache.update({
+                        "status": "WATCH",
+                        "active_signal": False,
+                        "signal_entry": None,
+                        "signal_sl": None,
+                        "signal_tp": None,
+                    })
+                resolved = True
                 break
+
+            # This strategy is built around a 15m setup: after one full candle
+            # without a stop/target event, the original entry is no longer chased.
+            age_seconds = (datetime.datetime.now(datetime.timezone.utc) - row["created_at"]).total_seconds()
+            if not resolved and age_seconds >= 15 * 60:
+                async with pool.acquire() as conn:
+                    expired_id = await conn.fetchval("""UPDATE signals
+                        SET status = 'EXPIRED', closed_at = NOW(), exit_reason = 'ENTRY_WINDOW_EXPIRED'
+                        WHERE id = $1 AND status = 'ACTIVE'
+                        RETURNING id""", row["id"])
+                if expired_id:
+                    market_cache = g["_MARKET_CACHE"].get(str(row["coin"]).upper())
+                    if market_cache is not None:
+                        market_cache.update({
+                            "status": "WAIT",
+                            "active_signal": False,
+                            "signal_entry": None,
+                            "signal_sl": None,
+                            "signal_tp": None,
+                        })
+                    notifier = g.get("notify_signal_expired")
+                    if notifier:
+                        await notifier(dict(row))
+                    logging.info("Live signal expired after 15m entry window: id=%s coin=%s", row["id"], row["coin"])
 
     async def market_loop():
         refreshed = checked = last_heartbeat = 0
+        last_user_trade_monitor = 0
         while True:
             try:
                 await ensure_score_schema()
                 await check_live_signals()
+                if time.time() - last_user_trade_monitor >= 60:
+                    last_user_trade_monitor = time.time()
+                    try:
+                        await g["monitor_user_trades"]()
+                    except Exception:
+                        logging.exception("Manual user trade monitor failed")
                 if time.time() - refreshed > 300:
                     refreshed = time.time()
                     await g["refresh_all_market_data"]()

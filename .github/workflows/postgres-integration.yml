@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - c4.3-etap3-outbox-write
+      - feature/tradingview-navigation
 
 permissions:
   contents: read
