@@ -107,6 +107,31 @@ def assess_account_risk(account: dict, risk: dict, projected_loss: Decimal) -> d
     }
 
 
+def calculate_existing_stop_risk(positions: list, orders: list, cost_rate: Decimal) -> Decimal:
+    """Sum worst-case loss to verified active stops; block if any open position lacks one."""
+    total = Decimal("0")
+    for position in positions:
+        if position.get("status") != "opened":
+            continue
+        position_id = str(position.get("idx") or "")
+        if not position_id:
+            raise UpscaleAPIError("У открытой позиции нет ID; новые входы заблокированы.")
+        stop_order = next((order for order in orders
+                           if order.get("type") == "stop"
+                           and order.get("status") == "active"
+                           and str(order.get("positionId") or "") == position_id), None)
+        if stop_order is None:
+            raise UpscaleAPIError("У открытой позиции не найден активный Stop Loss; новые входы заблокированы.")
+        size = from_fp9(position.get("size"))
+        notional = from_fp9(position.get("notional"))
+        entry = notional / size if size > 0 else Decimal("0")
+        stop = from_fp9(stop_order.get("triggerPrice"))
+        if size <= 0 or entry <= 0 or stop <= 0:
+            raise UpscaleAPIError("Не удалось проверить риск существующей позиции.")
+        total += size * abs(entry - stop) + notional * cost_rate
+    return total
+
+
 def build_order_plan(account: dict, risk: dict, market: dict, signal: dict,
                      positions: list, orders: list) -> dict:
     """Create a risk-sized market order payload; no network writes occur here."""
@@ -119,8 +144,10 @@ def build_order_plan(account: dict, risk: dict, market: dict, signal: dict,
         raise UpscaleAPIError("Demo неактивен или API Trading выключен.")
     if account.get("currentPhase") not in ("active_evaluation", "active_verification", "funded"):
         raise UpscaleAPIError("Фаза аккаунта не допускает новые сделки.")
-    if len(positions) >= MAX_POSITIONS:
-        raise UpscaleAPIError("Достигнут лимит двух одновременных позиций.")
+    active_entries = [o for o in orders if o.get("status") == "active"
+                      and o.get("type") in ("market", "limit", "stop_market", "stop_limit")]
+    if len(positions) + len(active_entries) >= MAX_POSITIONS:
+        raise UpscaleAPIError("Достигнут лимит двух одновременных позиций/входящих ордеров.")
     if any(str(p.get("market")) == str(market.get("id")) for p in positions):
         raise UpscaleAPIError("По этой монете уже есть открытая позиция.")
     if any(str(o.get("market")) == str(market.get("id")) and o.get("type") in ("market", "limit", "stop_market", "stop_limit") for o in orders):
@@ -184,7 +211,8 @@ def build_order_plan(account: dict, risk: dict, market: dict, signal: dict,
     if free_balance is not None and reserve > free_balance * (Decimal("1") - MIN_FREE_BALANCE_BUFFER):
         raise UpscaleAPIError("Недостаточно свободного баланса с резервом 10%.")
     projected_loss = quantity * distance + quantity * price * cost_rate
-    risk_check = assess_account_risk(account, risk, projected_loss)
+    existing_open_risk = calculate_existing_stop_risk(positions, orders, cost_rate)
+    risk_check = assess_account_risk(account, risk, projected_loss + existing_open_risk)
     if projected_loss > risk_budget:
         raise UpscaleAPIError("Расчётный риск превышает 1% Equity.")
 
@@ -224,6 +252,8 @@ def build_order_plan(account: dict, risk: dict, market: dict, signal: dict,
         "margin": str(margin),
         "reserve": str(reserve),
         "riskUsd": str(projected_loss),
+        "existingOpenRiskUsd": str(existing_open_risk),
+        "aggregateRiskUsd": str(projected_loss + existing_open_risk),
         "riskPct": str(projected_loss / equity * 100),
         "leverageValue": str(leverage),
         "riskCheck": risk_check,
