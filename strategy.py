@@ -328,26 +328,57 @@ def apply(g):
                                 if market is None:
                                     raise RuntimeError(f"Upscale market is unavailable for {coin}")
                                 if await g["is_auto_execution_paused"]():
+                                    await g["record_upscale_execution_event"](
+                                        signal_id, coin, "PAUSED",
+                                        reason="Автооткрытие остановлено администратором.",
+                                    )
                                     logging.warning(
                                         "UPSCALE DEMO AUTO-ENTRY PAUSED signal=%s coin=%s",
                                         signal_id, coin,
                                     )
                                 else:
+                                    journal_ready = await g["record_upscale_execution_event"](
+                                        signal_id, coin, "ATTEMPTING",
+                                        reason="Проверки Demo и отправка ордера начаты.",
+                                    )
+                                    if not journal_ready:
+                                        raise RuntimeError("Журнал исполнения недоступен; вход заблокирован.")
                                     execution = await g["execute_demo_signal"](
                                         g["_SESSION"], api_key, snapshot["account"], snapshot["risk"],
                                         market, sig, snapshot["positions"], snapshot["orders"],
                                     )
+                                    plan = execution.get("plan") or {}
+                                    order = execution.get("order") or {}
+                                    protection_verified = bool(execution.get("protectionVerified"))
+                                    await g["record_upscale_execution_event"](
+                                        signal_id, coin, "ACCEPTED",
+                                        order_id=str(order.get("id") or "") or None,
+                                        order_status=str(order.get("status") or "") or None,
+                                        risk_usd=str(plan.get("riskUsd") or "") or None,
+                                        leverage=str(plan.get("leverageValue") or "") or None,
+                                        sl_verified=protection_verified,
+                                        tp_verified=protection_verified,
+                                    )
                                     logging.warning(
                                         "UPSCALE DEMO ORDER ACCEPTED signal=%s coin=%s order=%s risk_usd=%s leverage=%s",
-                                        signal_id, coin, (execution.get("order") or {}).get("id"),
-                                        (execution.get("plan") or {}).get("riskUsd"),
-                                        (execution.get("plan") or {}).get("leverageValue"),
+                                        signal_id, coin, order.get("id"),
+                                        plan.get("riskUsd"), plan.get("leverageValue"),
                                     )
                             except Exception as execution_error:
+                                error_text = str(execution_error)[:500]
+                                event_status = "CRITICAL" if "КРИТИЧНО" in error_text.upper() else "BLOCKED"
+                                await g["record_upscale_execution_event"](
+                                    signal_id, coin, event_status, reason=error_text,
+                                )
                                 logging.exception(
                                     "UPSCALE DEMO AUTO-ENTRY BLOCKED signal=%s coin=%s reason=%s",
-                                    signal_id, coin, str(execution_error)[:180],
+                                    signal_id, coin, error_text[:180],
                                 )
+                        else:
+                            await g["record_upscale_execution_event"](
+                                signal_id, coin, "DISABLED",
+                                reason="UPSCALE_AUTO_TRADING_ENABLED выключен.",
+                            )
                         cache.update({
                             "status": sig["direction"],
                             "active_signal": True,
