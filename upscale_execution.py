@@ -162,12 +162,17 @@ def build_order_plan(account: dict, risk: dict, market: dict, signal: dict,
     fee_rate = from_fp9(settings.get("fee"))
     spread_limit = from_fp9(settings.get("spreadLimit"))
     cost_rate = max(COST_BUFFER_RATE, fee_rate * Decimal("2") + (spread_limit or Decimal("0")))
+    min_stop_ratio = from_fp9(settings.get("minStopTriggerDistanceRatio"))
+    if distance / price < min_stop_ratio:
+        raise UpscaleAPIError("Стоп ближе минимальной дистанции Upscale; вход запрещён, чтобы риск не вырос после коррекции биржей.")
     per_unit_risk = distance + price * cost_rate
     quantity = risk_budget / per_unit_risk
     notional = quantity * price
     margin = notional / leverage
+    reserve_cost_rate = max(Decimal("0.001"), fee_rate + (spread_limit or Decimal("0")) + Decimal("0.001"))
+    reserve = margin + notional * reserve_cost_rate
     free_balance = from_fp9((risk or {}).get("freeBalance")) if risk.get("freeBalance") is not None else None
-    if free_balance is not None and margin > free_balance * (Decimal("1") - MIN_FREE_BALANCE_BUFFER):
+    if free_balance is not None and reserve > free_balance * (Decimal("1") - MIN_FREE_BALANCE_BUFFER):
         raise UpscaleAPIError("Недостаточно свободного баланса с резервом 10%.")
     projected_loss = quantity * distance + quantity * price * cost_rate
     risk_check = assess_account_risk(account, risk, projected_loss)
@@ -191,9 +196,10 @@ def build_order_plan(account: dict, risk: dict, market: dict, signal: dict,
         "marketId": str(market["id"]),
         "type": "market",
         "direction": direction.lower(),
-        "amount": to_fp9(margin),
+        "amount": to_fp9(reserve),
+        "sizeMode": "base",
+        "baseSize": to_fp9(quantity),
         "leverage": to_fp9(leverage),
-        "expectedAmount": to_fp9(quantity),
         "stopTriggerPrice": to_fp9(stop),
         "takeTriggerPrice": to_fp9(take),
         "asset": asset,
@@ -203,6 +209,7 @@ def build_order_plan(account: dict, risk: dict, market: dict, signal: dict,
         "quantity": str(quantity),
         "notional": str(notional),
         "margin": str(margin),
+        "reserve": str(reserve),
         "riskUsd": str(projected_loss),
         "riskPct": str(projected_loss / equity * 100),
         "leverageValue": str(leverage),
@@ -234,8 +241,8 @@ async def execute_demo_signal(session, api_key: str, account: dict, risk: dict,
         raise UpscaleAPIError("Нет корректного UPSCALE_API_KEY.")
     plan = build_order_plan(account, risk, market, signal, positions, orders)
     payload = {key: plan[key] for key in (
-        "accountId", "marketId", "type", "direction", "amount", "leverage",
-        "expectedAmount", "stopTriggerPrice", "takeTriggerPrice"
+        "accountId", "marketId", "type", "direction", "amount", "sizeMode",
+        "baseSize", "leverage", "stopTriggerPrice", "takeTriggerPrice"
     )}
     order = await _api(session, api_key, "POST", "/orders", payload, plan["idempotencyKey"])
     # The order response may be queued; the caller must reconcile positions and attached orders.
