@@ -168,22 +168,12 @@ def format_signal_message(sig: dict) -> str:
     if entry_status:
         lines.extend(["", "🎯 <b>УСЛОВИЕ ВХОДА</b>", html.escape(str(entry_status))])
 
-    # The strategy/research configuration is capped at 5x. This is not an
-    # instruction to use leverage and does not imply that a trade is executed.
     leverage = sig.get("leverage")
     if leverage is not None:
         leverage = float(leverage)
         if not math.isfinite(leverage) or leverage < 1 or leverage > MAX_TEST_LEVERAGE:
             raise ValueError("leverage must be between 1x and 5x")
-        leverage_line = f"Плечо в расчёте: <b>{leverage:g}×</b> (информационно)"
-    else:
-        leverage_line = "Плечо ботом не применяется; тестовые сценарии проверяем до 5×."
-    lines.extend([
-        "",
-        "🛡 <b>РИСК И ОГРАНИЧЕНИЯ</b>",
-        "Бот не открывает сделки и не управляет маржой.",
-        leverage_line,
-    ])
+        lines.extend(["", f"Плечо в расчёте: <b>{leverage:g}×</b>"])
 
     risk_pct = _optional_pct(sig.get("risk_pct"))
     if risk_pct is not None:
@@ -193,7 +183,7 @@ def format_signal_message(sig: dict) -> str:
         size = float(position_size)
         if not math.isfinite(size) or size <= 0:
             raise ValueError("position_size must be finite and positive")
-        lines.append(f"Расчётный объём позиции: <code>{_number(size)}</code>")
+        lines.append(f"Объём позиции: <code>{_number(size)}</code>")
 
     costs = []
     fee_pct = _optional_pct(sig.get("commission_pct"))
@@ -203,14 +193,6 @@ def format_signal_message(sig: dict) -> str:
     if slippage_pct is not None:
         costs.append(f"проскальзывание {slippage_pct}")
     if costs:
-        lines.append("Учтённые расходы: " + " · ".join(costs))
+        lines.append("Расходы: " + " · ".join(costs))
 
-    lines.extend([
-        "Вход не догонять: если цена ушла от уровня — сделку пропустить.",
-        "",
-        "⚠️ Это сигнал для анализа. Автоматического исполнения сделок нет.",
-        "<i>Оценка 0–100 — совпадение условий, а не вероятность прибыли. "
-        "Плечо увеличивает как прибыль, так и убыток; лимит 5× относится только к исследовательским сценариям. "
-        "Результат не гарантирован.</i>",
-    ])
     return "\n".join(lines)
