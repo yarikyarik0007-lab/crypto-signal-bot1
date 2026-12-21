@@ -77,9 +77,14 @@ def assess_account_risk(account: dict, risk: dict, projected_loss: Decimal) -> d
     if daily_used + projected_loss > daily_cap:
         raise UpscaleAPIError("Вход заблокирован: исчерпан внутренний дневной лимит риска.")
 
+    drawdown_base_raw = account.get("drawdownBase")
     if total_limit_pct > 0:
-        total_used = max(Decimal("0"), initial - equity)
-        total_cap = initial * total_limit_pct / 100
+        total_base = from_fp9(drawdown_base_raw) if drawdown_base_raw is not None else initial
+        total_used = max(Decimal("0"), total_base - equity)
+        total_cap = total_base * total_limit_pct / 100
+        stop_level = account.get("maxDrawdownStop")
+        if stop_level is not None:
+            total_cap = min(total_cap, total_base - from_fp9(stop_level))
     else:
         max_equity = from_fp9(risk.get("maxEquity"))
         total_used = max(Decimal("0"), max_equity - equity)
