@@ -1,5 +1,7 @@
 import os
+import time
 import unittest
+from decimal import Decimal
 from unittest.mock import patch
 
 from upscale_execution import (
@@ -14,7 +16,7 @@ FP9 = 10**9
 
 
 def raw(value):
-    return str(int(value * FP9))
+    return str(int(Decimal(str(value)) * FP9))
 
 
 class UpscaleExecutionTests(unittest.TestCase):
@@ -39,13 +41,14 @@ class UpscaleExecutionTests(unittest.TestCase):
         self.market = {
             "id": "22222222-2222-4222-8222-222222222222",
             "config": {"baseAsset": "BTC"},
-            "state": {"indexPrice": raw(1000), "blockTimestamp": 1800000000000},
+            "state": {"indexPrice": raw(1000), "blockTimestamp": int(time.time() * 1000)},
             "settings": {
                 "fee": raw("0.0005"),
                 "spreadLimit": raw("0.0005"),
                 "maxLeverageByAccount": {"demo": raw(5)},
                 "maxOpenNotionalLong": "0",
                 "maxOpenNotionalShort": "0",
+                "minStopTriggerDistanceRatio": raw("0.001"),
                 "isClosed": False,
                 "isPaused": False,
                 "isCloseOnly": False,
@@ -69,7 +72,8 @@ class UpscaleExecutionTests(unittest.TestCase):
             plan = build_order_plan(self.account, self.risk, self.market, self.signal, [], [])
         self.assertLessEqual(__import__("decimal").Decimal(plan["riskPct"]), __import__("decimal").Decimal("1"))
         self.assertLessEqual(__import__("decimal").Decimal(plan["leverageValue"]), __import__("decimal").Decimal("5"))
-        self.assertEqual(plan["type"] if "type" in plan else "market", "market")
+        self.assertEqual(plan["sizeMode"], "base")
+        self.assertIn("baseSize", plan)
         self.assertIn("stopTriggerPrice", plan)
         self.assertIn("takeTriggerPrice", plan)
 
