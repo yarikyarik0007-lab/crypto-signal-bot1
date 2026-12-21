@@ -81,6 +81,20 @@ class UpscaleExecutionTests(unittest.TestCase):
         self.assertIn("stopTriggerPrice", plan)
         self.assertIn("takeTriggerPrice", plan)
 
+    def test_numeric_account_type_leverage_map_uses_most_conservative_cap(self):
+        self.market["settings"]["maxLeverageByAccount"] = {
+            "0": raw(5), "1": raw(5), "2": raw(2)
+        }
+        with patch.dict(os.environ, {"UPSCALE_DEMO_ACCOUNT_ID": self.account["accountId"]}):
+            plan = build_order_plan(self.account, self.risk, self.market, self.signal, [], [])
+        self.assertEqual(Decimal(plan["leverageValue"]), Decimal("2"))
+
+    def test_invalid_numeric_leverage_map_fails_closed(self):
+        self.market["settings"]["maxLeverageByAccount"] = {"0": "not-fp9", "1": raw(5)}
+        with patch.dict(os.environ, {"UPSCALE_DEMO_ACCOUNT_ID": self.account["accountId"]}):
+            with self.assertRaises(UpscaleAPIError):
+                build_order_plan(self.account, self.risk, self.market, self.signal, [], [])
+
     def test_real_account_is_rejected(self):
         account = dict(self.account, type="real")
         with patch.dict(os.environ, {"UPSCALE_DEMO_ACCOUNT_ID": account["accountId"]}):
