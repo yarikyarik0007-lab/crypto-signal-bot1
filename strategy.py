@@ -1,5 +1,5 @@
 """Скальп 15м (лонг и шорт), тренд 1ч. Запуск: python strategy.py"""
-import asyncio, datetime, logging, time
+import asyncio, datetime, logging, os, time
 
 from news_filter import fetch_coin_news
 
@@ -309,6 +309,35 @@ def apply(g):
                     sig["chart_candles"] = k[-80:]
                     signal_id = await g["save_live_signal"](sig)
                     if signal_id > 0:
+                        sig["signal_id"] = signal_id
+                        if os.getenv("UPSCALE_AUTO_TRADING_ENABLED", "").lower() in ("1", "true", "yes"):
+                            try:
+                                api_key = os.getenv("UPSCALE_API_KEY", "").strip()
+                                if not api_key or g.get("_SESSION") is None:
+                                    raise RuntimeError("Upscale API key or HTTP session is unavailable")
+                                snapshot = await g["fetch_demo_terminal"](g["_SESSION"], api_key)
+                                market = next(
+                                    (item for item in snapshot["markets"]
+                                     if str((item.get("config") or {}).get("baseAsset", "")).upper() == coin),
+                                    None,
+                                )
+                                if market is None:
+                                    raise RuntimeError(f"Upscale market is unavailable for {coin}")
+                                execution = await g["execute_demo_signal"](
+                                    g["_SESSION"], api_key, snapshot["account"], snapshot["risk"],
+                                    market, sig, snapshot["positions"], snapshot["orders"],
+                                )
+                                logging.warning(
+                                    "UPSCALE DEMO ORDER ACCEPTED signal=%s coin=%s order=%s risk_usd=%s leverage=%s",
+                                    signal_id, coin, (execution.get("order") or {}).get("id"),
+                                    (execution.get("plan") or {}).get("riskUsd"),
+                                    (execution.get("plan") or {}).get("leverageValue"),
+                                )
+                            except Exception as execution_error:
+                                logging.exception(
+                                    "UPSCALE DEMO AUTO-ENTRY BLOCKED signal=%s coin=%s reason=%s",
+                                    signal_id, coin, str(execution_error)[:180],
+                                )
                         cache.update({
                             "status": sig["direction"],
                             "active_signal": True,
