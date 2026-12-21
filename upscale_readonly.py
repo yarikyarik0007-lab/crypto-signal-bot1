@@ -248,7 +248,7 @@ def format_demo_terminal(snapshot: dict) -> str:
             f" · {html.escape(str(order.get('direction', '—')).upper())}"
             f" · статус {html.escape(str(order.get('status', '—')))}"
         )
-    lines.extend(["", "Только GET-запросы. Ордера, позиции и маржа не изменялись."])
+    lines.extend(["", "Этот снимок получен запросами чтения; новые сделки обрабатывает отдельный Demo-модуль с защитными проверками."])
     return "\n".join(lines)
 
 
