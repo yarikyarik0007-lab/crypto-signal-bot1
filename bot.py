@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+from decimal import Decimal
 import html
 import json
 import logging
@@ -91,7 +92,9 @@ async def record_upscale_execution_event(
                 str(reason)[:500] if reason else None,
                 str(order_id)[:120] if order_id else None,
                 str(order_status)[:40] if order_status else None,
-                risk_usd, leverage, sl_verified, tp_verified,
+                Decimal(str(risk_usd)) if risk_usd is not None else None,
+                Decimal(str(leverage)) if leverage is not None else None,
+                sl_verified, tp_verified,
             )
         return True
     except Exception:
