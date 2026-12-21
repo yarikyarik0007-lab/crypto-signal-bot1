@@ -65,9 +65,11 @@ def test_section_keyboard_keeps_navigation_available():
 
 
 def test_risk_and_settings_pages_are_transparent_about_configuration():
-    assert "не будет придумывать размер позиции" in render_risk_page()
-    assert "без автоторговли" in render_settings_page()
-
+    risk_text = render_risk_page()
+    settings_text = render_settings_page()
+    assert "Размер позиции считается от стопа" in risk_text
+    assert "только Upscale Demo" in settings_text
+    assert "85/100+" in settings_text
 
 
 def test_coin_overview_shows_status_price_and_signal_disclaimer():

@@ -1,5 +1,5 @@
 """Скальп 15м (лонг и шорт), тренд 1ч. Запуск: python strategy.py"""
-import asyncio, datetime, logging, time
+import asyncio, datetime, logging, os, time
 
 from news_filter import fetch_coin_news
 
@@ -147,6 +147,10 @@ def apply(g):
     def run_backtest(k, **_):
         trades, i = [], 400
         while i < len(k) - 1:
+            quality = g["score_at_index"](k, i)
+            if int(quality.get("score", 0)) < 85 or not quality.get("ready"):
+                i += 1
+                continue
             sig = evaluate(k[i-399:i+1])
             if not sig:
                 i += 1
@@ -161,7 +165,7 @@ def apply(g):
                 # complete 15m entry candle if neither SL nor TP was hit.
                 i += 1
                 continue
-            score_value = g["score_at_index"](k, i)["score"]
+            score_value = quality["score"]
             trades.append({
                 "dir": sig["direction"],
                 "score": score_value,
@@ -279,6 +283,15 @@ def apply(g):
                 logging.info("Scalp diagnostic: coin=%s candle=%s result=%s details=%s",
                              coin, last_open, "SIGNAL_FOUND" if sig else "FILTERED", diagnostics)
                 if sig:
+                    # High-conviction mode: require >=85/100 and all mandatory
+                    # trend/level/volume/ATR conditions before a live signal.
+                    if int(score_data.get("score", 0)) < 85 or not score_data.get("ready"):
+                        logging.info(
+                            "Scalp diagnostic: coin=%s candle=%s result=quality_gate_block score=%s ready=%s",
+                            coin, last_open, score_data.get("score"), score_data.get("ready")
+                        )
+                        cache["status"] = "WAIT" if score_data.get("score", 0) >= 70 else cache.get("status", "WATCH")
+                        continue
                     news_context = await fetch_coin_news(g.get("_SESSION"), coin)
                     if news_context.get("block_signal"):
                         cache.update({
@@ -300,6 +313,35 @@ def apply(g):
                     sig["chart_candles"] = k[-80:]
                     signal_id = await g["save_live_signal"](sig)
                     if signal_id > 0:
+                        sig["signal_id"] = signal_id
+                        if os.getenv("UPSCALE_AUTO_TRADING_ENABLED", "").lower() in ("1", "true", "yes"):
+                            try:
+                                api_key = os.getenv("UPSCALE_API_KEY", "").strip()
+                                if not api_key or g.get("_SESSION") is None:
+                                    raise RuntimeError("Upscale API key or HTTP session is unavailable")
+                                snapshot = await g["fetch_demo_terminal"](g["_SESSION"], api_key)
+                                market = next(
+                                    (item for item in snapshot["markets"]
+                                     if str((item.get("config") or {}).get("baseAsset", "")).upper() == coin),
+                                    None,
+                                )
+                                if market is None:
+                                    raise RuntimeError(f"Upscale market is unavailable for {coin}")
+                                execution = await g["execute_demo_signal"](
+                                    g["_SESSION"], api_key, snapshot["account"], snapshot["risk"],
+                                    market, sig, snapshot["positions"], snapshot["orders"],
+                                )
+                                logging.warning(
+                                    "UPSCALE DEMO ORDER ACCEPTED signal=%s coin=%s order=%s risk_usd=%s leverage=%s",
+                                    signal_id, coin, (execution.get("order") or {}).get("id"),
+                                    (execution.get("plan") or {}).get("riskUsd"),
+                                    (execution.get("plan") or {}).get("leverageValue"),
+                                )
+                            except Exception as execution_error:
+                                logging.exception(
+                                    "UPSCALE DEMO AUTO-ENTRY BLOCKED signal=%s coin=%s reason=%s",
+                                    signal_id, coin, str(execution_error)[:180],
+                                )
                         cache.update({
                             "status": sig["direction"],
                             "active_signal": True,

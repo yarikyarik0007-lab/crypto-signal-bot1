@@ -16,7 +16,7 @@ SCORE_WEIGHTS = {
 SCORE_THRESHOLDS = {
     "watch": 30,
     "interest": 50,
-    "wait": 70,
+    "wait": 85,
 }
 
 
