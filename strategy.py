@@ -351,7 +351,7 @@ def apply(g):
                                     order = execution.get("order") or {}
                                     protection_verified = bool(execution.get("protectionVerified"))
                                     await g["record_upscale_execution_event"](
-                                        signal_id, coin, "ACCEPTED",
+                                        signal_id, coin, "PROTECTED",
                                         order_id=str(order.get("id") or "") or None,
                                         order_status=str(order.get("status") or "") or None,
                                         risk_usd=str(plan.get("riskUsd") or "") or None,
