@@ -98,6 +98,28 @@ class UpscaleExecutionTests(unittest.TestCase):
         with self.assertRaises(UpscaleAPIError):
             assess_account_risk(self.account, bad_risk, __import__("decimal").Decimal("101"))
 
+    def test_open_position_without_stop_blocks_new_entry(self):
+        position = {
+            "idx": "position-1", "status": "opened", "market": "another-market",
+            "size": raw(1), "notional": raw(1000),
+        }
+        with patch.dict(os.environ, {"UPSCALE_DEMO_ACCOUNT_ID": self.account["accountId"]}):
+            with self.assertRaises(UpscaleAPIError):
+                build_order_plan(self.account, self.risk, self.market, self.signal, [position], [])
+
+    def test_existing_stop_risk_counts_toward_daily_cap(self):
+        position = {
+            "idx": "position-1", "status": "opened", "market": "another-market",
+            "size": raw(10), "notional": raw(10000),
+        }
+        stop = {
+            "type": "stop", "status": "active", "positionId": "position-1",
+            "triggerPrice": raw(985),
+        }
+        with patch.dict(os.environ, {"UPSCALE_DEMO_ACCOUNT_ID": self.account["accountId"]}):
+            with self.assertRaises(UpscaleAPIError):
+                build_order_plan(self.account, self.risk, self.market, self.signal, [position], [stop])
+
     def test_missing_phase_limits_fail_closed(self):
         account = dict(self.account, maxDailyDrawdown=None, maxTotalDrawdown=None, maxTrailingTotalDrawdown=None)
         with self.assertRaises(UpscaleAPIError):
