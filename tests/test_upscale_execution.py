@@ -1,0 +1,102 @@
+import os
+import unittest
+from unittest.mock import patch
+
+from upscale_execution import (
+    UpscaleAPIError,
+    assess_account_risk,
+    build_order_plan,
+    from_fp9,
+    to_fp9,
+)
+
+FP9 = 10**9
+
+
+def raw(value):
+    return str(int(value * FP9))
+
+
+class UpscaleExecutionTests(unittest.TestCase):
+    def setUp(self):
+        self.account = {
+            "accountId": "11111111-1111-4111-8111-111111111111",
+            "type": "demo",
+            "status": "active",
+            "apiTrading": True,
+            "currentPhase": "active_evaluation",
+            "initialAccountBalance": raw(10000),
+            "maxDailyDrawdown": "5",
+            "maxTotalDrawdown": "10",
+            "maxTrailingTotalDrawdown": None,
+            "antifraudStatus": "normal",
+        }
+        self.risk = {
+            "currentEquity": raw(10131),
+            "dayStartEquity": raw(10131),
+            "currentBalance": raw(10131),
+        }
+        self.market = {
+            "id": "22222222-2222-4222-8222-222222222222",
+            "config": {"baseAsset": "BTC"},
+            "state": {"indexPrice": raw(1000), "blockTimestamp": 1800000000000},
+            "settings": {
+                "fee": raw("0.0005"),
+                "spreadLimit": raw("0.0005"),
+                "maxLeverageByAccount": {"demo": raw(5)},
+                "maxOpenNotionalLong": "0",
+                "maxOpenNotionalShort": "0",
+                "isClosed": False,
+                "isPaused": False,
+                "isCloseOnly": False,
+            },
+            "schedule": {"inPause": False},
+        }
+        self.signal = {
+            "signal_id": 77,
+            "direction": "LONG",
+            "entry_price": 1000,
+            "sl_price": 990,
+            "tp_price": 1020,
+        }
+
+    def test_fp9_roundtrip(self):
+        self.assertEqual(from_fp9(raw(12.345678901)), __import__("decimal").Decimal("12.345678901"))
+        self.assertEqual(to_fp9(__import__("decimal").Decimal("12.5")), "12500000000")
+
+    def test_plan_caps_risk_and_leverage(self):
+        with patch.dict(os.environ, {"UPSCALE_DEMO_ACCOUNT_ID": self.account["accountId"]}):
+            plan = build_order_plan(self.account, self.risk, self.market, self.signal, [], [])
+        self.assertLessEqual(__import__("decimal").Decimal(plan["riskPct"]), __import__("decimal").Decimal("1"))
+        self.assertLessEqual(__import__("decimal").Decimal(plan["leverageValue"]), __import__("decimal").Decimal("5"))
+        self.assertEqual(plan["type"] if "type" in plan else "market", "market")
+        self.assertIn("stopTriggerPrice", plan)
+        self.assertIn("takeTriggerPrice", plan)
+
+    def test_real_account_is_rejected(self):
+        account = dict(self.account, type="real")
+        with patch.dict(os.environ, {"UPSCALE_DEMO_ACCOUNT_ID": account["accountId"]}):
+            with self.assertRaises(UpscaleAPIError):
+                build_order_plan(account, self.risk, self.market, self.signal, [], [])
+
+    def test_duplicate_market_position_is_rejected(self):
+        with patch.dict(os.environ, {"UPSCALE_DEMO_ACCOUNT_ID": self.account["accountId"]}):
+            with self.assertRaises(UpscaleAPIError):
+                build_order_plan(
+                    self.account, self.risk, self.market, self.signal,
+                    [{"market": self.market["id"]}], []
+                )
+
+    def test_daily_drawdown_headroom_blocks_entry(self):
+        bad_risk = dict(self.risk, currentEquity=raw(9800))
+        with self.assertRaises(UpscaleAPIError):
+            assess_account_risk(self.account, bad_risk, __import__("decimal").Decimal("101"))
+
+    def test_missing_phase_limits_fail_closed(self):
+        account = dict(self.account, maxDailyDrawdown=None)
+        with self.assertRaises(UpscaleAPIError):
+            assess_account_risk(account, self.risk, __import__("decimal").Decimal("10"))
+
+
+if __name__ == "__main__":
+    unittest.main()
