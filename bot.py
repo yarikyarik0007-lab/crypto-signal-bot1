@@ -25,6 +25,7 @@ from terminal_ui import (render_terminal_home, terminal_home_keyboard, render_ma
                           market_keyboard, section_keyboard, render_risk_page, render_settings_page,
                           render_coin_overview, render_technical_details)
 from upscale_readonly import (fetch_demo_accounts, format_demo_accounts, fetch_demo_terminal, format_demo_terminal)
+from upscale_execution import execute_demo_signal
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 DATABASE_URL = os.getenv("DATABASE_URL", "")
