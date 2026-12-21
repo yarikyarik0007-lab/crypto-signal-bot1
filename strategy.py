@@ -350,7 +350,7 @@ def apply(g):
                                     plan = execution.get("plan") or {}
                                     order = execution.get("order") or {}
                                     protection_verified = bool(execution.get("protectionVerified"))
-                                    await g["record_upscale_execution_event"](
+                                    journal_finalized = await g["record_upscale_execution_event"](
                                         signal_id, coin, "PROTECTED",
                                         order_id=str(order.get("id") or "") or None,
                                         order_status=str(order.get("status") or "") or None,
@@ -359,6 +359,11 @@ def apply(g):
                                         sl_verified=protection_verified,
                                         tp_verified=protection_verified,
                                     )
+                                    if not journal_finalized:
+                                        logging.critical(
+                                            "UPSCALE ORDER PROTECTED BUT JOURNAL FINAL UPDATE FAILED signal=%s order=%s",
+                                            signal_id, order.get("id"),
+                                        )
                                     logging.warning(
                                         "UPSCALE DEMO ORDER ACCEPTED signal=%s coin=%s order=%s risk_usd=%s leverage=%s",
                                         signal_id, coin, order.get("id"),
