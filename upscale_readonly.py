@@ -188,6 +188,38 @@ def format_demo_terminal(snapshot: dict) -> str:
         if risk.get(key) is not None:
             lines.append(f"{label}: {_fp9_usd(risk[key])}")
 
+    # Show the API Trading account rules from Upscale's own risk snapshot.
+    if risk.get("tradingDays") is not None:
+        lines.append(f"Прибыльных дней в периоде: {risk['tradingDays']}")
+
+    if risk.get("consistencyRuleApplies") is True:
+        ratio = _fp9(risk.get("consistencyRuleRatio"))
+        limit = _fp9(risk.get("consistencyRuleLimit"))
+        met = risk.get("consistencyRuleMet")
+        if ratio is not None and limit is not None:
+            state = "выполнено" if met is True else ("не выполнено" if met is False else "ожидает расчёта")
+            lines.append(
+                f"🧭 Правило 30%: лучший день {ratio * 100:.1f}% / "
+                f"лимит {limit * 100:.1f}% · {state}"
+            )
+        else:
+            lines.append("🧭 Правило 30%: ожидает данных прибыльного периода.")
+        best_day = _fp9(risk.get("maxPeriodDailyEquityDelta"))
+        best_day_at = risk.get("maxPeriodDailyEquityDeltaAt")
+        if best_day is not None:
+            suffix = f" · {html.escape(str(best_day_at))}" if best_day_at else ""
+            lines.append(f"Лучший день периода: {_fmt(best_day)} $\{suffix}")
+
+    elif risk.get("consistencyRuleApplies") is False:
+        lines.append("🧭 Правило 30%: не применяется на текущей фазе.")
+
+    if account.get("apiTrading"):
+        lines.extend([
+            "",
+            "⚠️ <b>ПРАВИЛА API TRADING</b>",
+            "Прибыльное закрытие раньше 60 сек. после открытия/увеличения не засчитывается; убыток и комиссии учитываются.",
+        ])
+
     market_by_id = {}
     selected_markets = []
     for market in snapshot["markets"]:
