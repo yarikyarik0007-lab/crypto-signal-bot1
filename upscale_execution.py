@@ -194,11 +194,11 @@ def build_order_plan(account: dict, risk: dict, market: dict, signal: dict,
         raise UpscaleAPIError("Размер позиции превышает лимит открытого номинала рынка.")
     if market.get("schedule") and market["schedule"].get("inPause"):
         raise UpscaleAPIError("Рынок сейчас на плановой паузе.")
+    state = market.get("state") or {}
     current_spread = from_fp9(state.get("vpiSpread"))
     max_spread = from_fp9(settings.get("maxPriceSpread"))
     if max_spread > 0 and current_spread > max_spread:
         raise UpscaleAPIError("Текущий спред выше разрешённого лимита рынка.")
-    state = market.get("state") or {}
     block_timestamp = state.get("blockTimestamp")
     import time
     if not block_timestamp or abs(time.time() * 1000 - float(block_timestamp)) > 30_000:
