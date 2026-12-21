@@ -93,7 +93,10 @@ async def fetch_demo_accounts(session: aiohttp.ClientSession, api_key: str) -> l
 def _select_demo_account(accounts: list[dict], account_id: str | None = None) -> dict:
     eligible = [
         item for item in accounts
-        if bool(item.get("apiTrading"))
+        if isinstance(item, dict)
+        and str(item.get("type", "")).lower() == "demo"
+        and str(item.get("status", "")).lower() == "active"
+        and bool(item.get("apiTrading"))
         and item.get("accountId")
     ]
     if account_id:
