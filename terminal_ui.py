@@ -1,4 +1,4 @@
-"""Compact, consistent Telegram UI for the CRYPTO DESK terminal."""
+"""Compact personal Telegram UI for the CRYPTO DESK terminal."""
 from __future__ import annotations
 
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
@@ -14,7 +14,7 @@ STATUS = {
 }
 STATUS_LABEL = {
     "NONE": "Нет сетапа", "WATCH": "Наблюдение",
-    "INTEREST_ZONE": "Зона интереса", "WAIT": "Ждём подтверждение",
+    "INTEREST_ZONE": "Уровень рядом", "WAIT": "Ждём вход",
     "LONG": "LONG", "SHORT": "SHORT",
 }
 
@@ -39,45 +39,30 @@ def _change(value):
 def render_terminal_home(states: dict) -> str:
     values = list(states.values())
     active = [s for s in values if s.get("status") in ("LONG", "SHORT")]
-    watch = [s for s in values if s.get("status") in ("INTEREST_ZONE", "WAIT", "WATCH")]
-    online = [s for s in values if s.get("ok")]
-    focus = sorted(
-        [s for s in values if s.get("status") not in (None, "NONE")],
-        key=lambda s: (s.get("score") or 0, abs(s.get("change_24h") or 0)),
-        reverse=True,
-    )[:4]
+    waiting = [s for s in values if s.get("status") == "WAIT"]
+    zones = [s for s in values if s.get("status") == "INTEREST_ZONE"]
+    watch = [s for s in values if s.get("status") == "WATCH"]
+    online = sum(bool(s.get("ok")) for s in values)
+
+    groups = [
+        ("🟢", "СИГНАЛ", ("LONG", "SHORT")),
+        ("🟡", "ЖДЁМ", ("WAIT",)),
+        ("🔵", "УРОВЕНЬ", ("INTEREST_ZONE",)),
+        ("🟠", "СЛЕЖУ", ("WATCH",)),
+        ("⚪", "ПУСТО", ("NONE",)),
+    ]
     lines = [
-        "╭━━━━━━━━━━━━━━━━━━━━╮",
-        "      ✦ <b>CRYPTO DESK</b>",
-        "   <i>Личный торговый аналитик</i>",
-        "╰━━━━━━━━━━━━━━━━━━━━╯",
+        "✦ <b>CRYPTO DESK</b>",
+        f"Рынок BingX · данные {online}/{len(values)}",
         "",
-        f"🟢 Сетапы: <b>{len(active)}</b>     🟡 Внимание: <b>{len(watch)}</b>",
-        f"📡 Данные BingX: <b>{len(online)}/{len(values)}</b> монет",
+        f"🟢 Сигналы <b>{len(active)}</b>  ·  🟡 Ждём <b>{len(waiting)}</b>  ·  🔵 Уровни <b>{len(zones)}</b>",
         "",
-        "━━━━━━━━━━━━━━━━━━━━",
-        " <b>МОНИТОРИНГ РЫНКА</b>",
     ]
-    if focus:
-        for state in focus:
-            coin = state.get("coin", "—")
-            status = state.get("status", "NONE")
-            lines.append(
-                f"{STATUS.get(status, '⚪')} <b>{coin}</b>  "
-                f"<code>{_price(state.get('price'))}</code>  "
-                f"<i>{_change(state.get('change_24h'))}</i>  "
-                f"· {STATUS_LABEL.get(status, 'Статус неизвестен')}"
-            )
-            if state.get("score") is not None:
-                lines[-1] += f"  ·  {int(state['score'])}/100"
-    else:
-        lines.append("Пока нет монет в активной зоне внимания.")
-    lines += [
-        "",
-        "━━━━━━━━━━━━━━━━━━━━",
-        "<i>Выбери раздел ниже. Сигналы — только после фильтров; "
-        "решение о сделке всегда остаётся за тобой.</i>",
-    ]
+    for emoji, label, statuses in groups:
+        coins = [s.get("coin", "—") for s in values if s.get("status") in statuses]
+        if coins:
+            lines.append(f"{emoji} <b>{label}</b>  " + " · ".join(coins))
+    lines += ["", "<i>Нажми монету или открой нужный раздел.</i>"]
     return "\n".join(lines)
 
 
@@ -88,11 +73,11 @@ def terminal_home_keyboard(states: dict) -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="🎯 Сигналы", callback_data="signals"),
     )
     builder.row(
-        InlineKeyboardButton(text="🛡 Мой риск", callback_data="risk"),
+        InlineKeyboardButton(text="🛡 Риск", callback_data="risk"),
         InlineKeyboardButton(text="📒 Журнал", callback_data="journal"),
     )
     builder.row(
-        InlineKeyboardButton(text="📊 Аналитика", callback_data="analytics"),
+        InlineKeyboardButton(text="📊 Статистика", callback_data="analytics"),
         InlineKeyboardButton(text="⚙️ Настройки", callback_data="settings"),
     )
     builder.row(
@@ -101,34 +86,28 @@ def terminal_home_keyboard(states: dict) -> InlineKeyboardMarkup:
     )
     builder.row(
         InlineKeyboardButton(text="☰ Ещё", callback_data="more"),
-        InlineKeyboardButton(text="ℹ️ Легенда", callback_data="legend"),
+        InlineKeyboardButton(text="ℹ️ Памятка", callback_data="legend"),
     )
     return builder.as_markup()
 
 
 def render_market(states: dict) -> str:
     groups = [
-        ("🟢 LONG", "LONG"), ("🔴 SHORT", "SHORT"),
-        ("🔵 ЗОНА ИНТЕРЕСА", "INTEREST_ZONE"),
-        ("🟡 ЖДЁМ ПОДТВЕРЖДЕНИЕ", "WAIT"),
-        ("🟠 НАБЛЮДЕНИЕ", "WATCH"), ("⚪ БЕЗ СЕТАПА", "NONE"),
+        ("🟢 <b>СИГНАЛЫ</b>", ("LONG", "SHORT")),
+        ("🟡 <b>ЖДЁМ ВХОД</b>", ("WAIT",)),
+        ("🔵 <b>УРОВЕНЬ РЯДОМ</b>", ("INTEREST_ZONE",)),
+        ("🟠 <b>НАБЛЮДЕНИЕ</b>", ("WATCH",)),
+        ("⚪ <b>БЕЗ СЕТАПА</b>", ("NONE",)),
     ]
-    lines = [
-        "╭━━━━━━━━━━━━━━━━━━━━╮",
-        "       🌐 <b>ОБЗОР РЫНКА</b>",
-        "╰━━━━━━━━━━━━━━━━━━━━╯",
-        "<i>Котировки BingX · обновление по запросу</i>",
-        "",
-    ]
-    for title, status in groups:
-        rows = [s for s in states.values() if s.get("status") == status]
+    lines = ["🌐 <b>РЫНОК</b>", "<i>BingX · текущие котировки</i>", ""]
+    for title, statuses in groups:
+        rows = [s for s in states.values() if s.get("status") in statuses]
         if rows:
-            lines.append(f"<b>{title}</b>")
+            lines.append(f"{title} · {len(rows)}")
             for state in rows:
                 coin = state.get("coin", "—")
                 lines.append(
-                    f"{COIN_EMOJI.get(coin, '●')} <b>{coin}</b>  "
-                    f"<code>{_price(state.get('price'))}</code>  "
+                    f"<b>{coin}</b>  <code>{_price(state.get('price'))}</code>  "
                     f"<i>{_change(state.get('change_24h'))}</i>"
                 )
             lines.append("")
@@ -140,7 +119,7 @@ def market_keyboard(states: dict) -> InlineKeyboardMarkup:
     for coin, state in states.items():
         status = state.get("status", "NONE")
         builder.button(
-            text=f"{STATUS.get(status, '⚪')} {COIN_EMOJI.get(coin, '●')} {coin}",
+            text=f"{STATUS.get(status, '⚪')} {coin}",
             callback_data=f"coin:{coin}",
         )
     builder.adjust(3)
@@ -158,11 +137,11 @@ def section_keyboard(back="back") -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="🎯 Сигналы", callback_data="signals"),
     )
     builder.row(
-        InlineKeyboardButton(text="🛡 Мой риск", callback_data="risk"),
+        InlineKeyboardButton(text="🛡 Риск", callback_data="risk"),
         InlineKeyboardButton(text="📒 Журнал", callback_data="journal"),
     )
     builder.row(
-        InlineKeyboardButton(text="📊 Аналитика", callback_data="analytics"),
+        InlineKeyboardButton(text="📊 Статистика", callback_data="analytics"),
         InlineKeyboardButton(text="⚙️ Настройки", callback_data="settings"),
     )
     builder.row(InlineKeyboardButton(text="🏠 Терминал", callback_data=back))
@@ -173,101 +152,62 @@ def render_coin_overview(state: dict) -> str:
     coin = state.get("coin", "—")
     status = state.get("status", "NONE")
     if not state.get("ok"):
-        return "\n".join([
-            "╭━━━━━━━━━━━━━━━━━━━━╮",
-            f"      🪙 <b>{coin}</b> · {STATUS.get(status, '⚪')}",
-            "╰━━━━━━━━━━━━━━━━━━━━╯",
-            "",
-            "📡 <i>Источник: BingX</i>",
-            "",
-            "⏳ Котировки сейчас недоступны.",
-            "Нажми «Обновить» или вернись к обзору рынка.",
-        ])
+        return f"🪙 <b>{coin}</b> · {STATUS.get(status, '⚪')}\n\n⏳ Цена BingX недоступна. Обнови данные."
     return "\n".join([
-        "╭━━━━━━━━━━━━━━━━━━━━╮",
-        f"      🪙 <b>{coin}</b> · {STATUS.get(status, '⚪')} <b>{STATUS_LABEL.get(status, 'Нет статуса')}</b>",
-        "╰━━━━━━━━━━━━━━━━━━━━╯",
+        f"🪙 <b>{coin}</b> · {STATUS.get(status, '⚪')} <b>{STATUS_LABEL.get(status, 'Нет статуса')}</b>",
         "",
-        f"💰 <b>{_price(state.get('price'))}</b>",
-        f"24 часа: <b>{_change(state.get('change_24h'))}</b>",
+        f"💰 <b>{_price(state.get('price'))}</b>  ·  24ч <b>{_change(state.get('change_24h'))}</b>",
         f"Тренд: <b>{state.get('trend') or 'н/д'}</b>",
         "",
-        "━━━━━━━━━━━━━━━━━━━━",
-        "<i>Статус показывает стадию сетапа, а не команду на вход.</i>",
-        "Сигнал публикуется отдельно — только после прохождения фильтров.",
+        "Статус — стадия сетапа. Вход смотри в готовом сигнале.",
     ])
 
 
 def render_technical_details(state: dict) -> str:
     coin = state.get("coin", "—")
     if not state.get("ok"):
-        return f"📋 <b>ТЕХНИЧЕСКИЙ АНАЛИЗ · {coin}</b>\n\nКотировки BingX недоступны. Обнови данные и попробуй снова."
+        return f"📐 <b>{coin} · АНАЛИЗ</b>\n\nДанные BingX недоступны."
     rsi = state.get("rsi")
     rsi_text = f"{float(rsi):.1f}" if rsi is not None else "н/д"
     if rsi is None:
-        rsi_hint = "Недостаточно данных для оценки."
+        rsi_hint = "нет данных"
     elif float(rsi) >= 70:
-        rsi_hint = "Высокая зона — импульс может быть перегрет."
+        rsi_hint = "перегрев"
     elif float(rsi) <= 30:
-        rsi_hint = "Низкая зона — возможна перепроданность."
+        rsi_hint = "перепроданность"
     else:
-        rsi_hint = "Нейтральная область; сам по себе RSI не даёт вход."
+        rsi_hint = "нейтрально"
     atr = state.get("atr")
     atr_pct = state.get("atr_pct")
     atr_text = f"{_price(atr)} · {float(atr_pct):.2f}%" if atr is not None and atr_pct is not None else "н/д"
     return "\n".join([
-        "╭━━━━━━━━━━━━━━━━━━━━╮",
-        f"    📐 <b>АНАЛИЗ · {coin}</b>",
-        "╰━━━━━━━━━━━━━━━━━━━━╯",
+        f"📐 <b>{coin} · ТЕХНИКА</b>",
         "",
-        "📊 <b>ИМПУЛЬС</b>",
-        f"RSI (14): <b>{rsi_text}</b>",
-        f"<i>{rsi_hint}</i>",
+        f"RSI: <b>{rsi_text}</b> · {rsi_hint}",
         f"MACD: <b>{state.get('macd_desc') or 'н/д'}</b>",
-        "",
-        "📈 <b>ТРЕНД И ОБЪЁМ</b>",
         f"EMA: <b>{state.get('ema_desc') or 'н/д'}</b>",
         f"Объём: <b>{state.get('volume_desc') or 'н/д'}</b>",
-        "",
-        "🌡 <b>ВОЛАТИЛЬНОСТЬ</b>",
-        f"ATR (14): <b>{atr_text}</b>",
-        "",
-        "Источник: BingX · таймфрейм карточки 4ч.",
-        "<i>Индикаторы — контекст, не самостоятельный сигнал.</i>",
+        f"ATR: <b>{atr_text}</b>",
     ])
 
 
 def render_risk_page() -> str:
     return "\n".join([
-        "╭━━━━━━━━━━━━━━━━━━━━╮",
-        "        🛡 <b>МОЙ РИСК</b>",
-        "╰━━━━━━━━━━━━━━━━━━━━╯",
+        "🛡 <b>МОЙ РИСК</b>",
         "",
-        "Персональный контроль риска:",
-        "• размер позиции рассчитывается от капитала и стопа;",
-        "• дневной лимит и плечо задаются отдельно;",
-        "• Spot и Perpetual имеют разные правила;",
-        "• мониторинг сделок включается только вручную.",
+        "• Размер позиции — от капитала и стопа.",
+        "• Плечо в тестах: до 5×.",
+        "• Мониторинг сделок — по желанию.",
         "",
-        "⚠️ До заполнения параметров бот не будет придумывать размер позиции.",
-        "Цель движения 2–5% — не риск от депозита.",
+        "Заполни капитал и риск — рассчитаю объём позиции.",
     ])
 
 
 def render_settings_page() -> str:
     return "\n".join([
-        "╭━━━━━━━━━━━━━━━━━━━━╮",
-        "      ⚙️ <b>НАСТРОЙКИ</b>",
-        "╰━━━━━━━━━━━━━━━━━━━━╯",
+        "⚙️ <b>НАСТРОЙКИ</b>",
         "",
-        "📡 Источник котировок: <b>BingX</b>",
-        "🪙 Мониторинг: <b>11 монет</b>",
-        "🧠 Режим: <b>аналитика без автоторговли</b>",
-        "📣 Сигналы: <b>только после фильтров</b>",
-        "",
-        "Параметры капитала, риска, рынка и мониторинга",
-        "настраиваются отдельно для твоего Telegram ID.",
-        "",
-        "🔒 Торговые API-ключи не нужны.",
-        "Бот анализирует рынок, а решение и исполнение остаются за тобой.",
+        "Источник: <b>BingX</b> · Монет: <b>11</b>",
+        "Режим: <b>анализ без автоторговли</b>",
+        "API-ключи биржи не нужны.",
     ])
