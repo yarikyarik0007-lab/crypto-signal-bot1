@@ -99,7 +99,7 @@ class UpscaleExecutionTests(unittest.TestCase):
             assess_account_risk(self.account, bad_risk, __import__("decimal").Decimal("101"))
 
     def test_missing_phase_limits_fail_closed(self):
-        account = dict(self.account, maxDailyDrawdown=None)
+        account = dict(self.account, maxDailyDrawdown=None, maxTotalDrawdown=None, maxTrailingTotalDrawdown=None)
         with self.assertRaises(UpscaleAPIError):
             assess_account_risk(account, self.risk, __import__("decimal").Decimal("10"))
 
