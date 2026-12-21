@@ -180,11 +180,23 @@ def build_order_plan(account: dict, risk: dict, market: dict, signal: dict,
     if direction == "SHORT" and not take < price < stop:
         raise UpscaleAPIError("Для SHORT требуется Take < цена < Stop.")
 
-    leverage_map = (settings.get("maxLeverageByAccount") or {})
-    account_leverage_raw = leverage_map.get(str(account.get("type", "")).lower())
-    if account_leverage_raw is None:
-        raise UpscaleAPIError("Upscale не вернул лимит плеча для типа Demo.")
-    account_leverage = from_fp9(account_leverage_raw)
+    leverage_map = settings.get("maxLeverageByAccount") or {}
+    account_type = str(account.get("type", "")).lower()
+    account_leverage_raw = leverage_map.get(account_type) if isinstance(leverage_map, dict) else None
+    if account_leverage_raw is not None:
+        account_leverage = from_fp9(account_leverage_raw)
+    elif isinstance(leverage_map, dict) and leverage_map:
+        # Some Upscale market snapshots expose account-type enum keys ("0", "1", "2")
+        # instead of the documented string key ("demo"). Until the enum mapping is
+        # exposed, use the LOWEST valid cap across every account type. This is
+        # conservative for Demo and can never grant more leverage than any category.
+        limits = [from_fp9(value) for value in leverage_map.values()]
+        positive_limits = [value for value in limits if value > 0]
+        if len(positive_limits) != len(limits) or not positive_limits:
+            raise UpscaleAPIError("Upscale вернул некорректные лимиты плеча; вход заблокирован.")
+        account_leverage = min(positive_limits)
+    else:
+        raise UpscaleAPIError("Upscale не вернул лимит плеча; вход заблокирован.")
     leverage = min(MAX_LEVERAGE, account_leverage)
     if leverage < 1:
         raise UpscaleAPIError("Рынок не поддерживает плечо от 1x.")
