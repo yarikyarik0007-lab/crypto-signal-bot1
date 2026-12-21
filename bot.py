@@ -2053,7 +2053,7 @@ def more_keyboard() -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="📰 Новости", callback_data="news"),
         InlineKeyboardButton(text="🧪 Бэктест всех монет", callback_data="backtest_all"),
     )
-    builder.row(InlineKeyboardButton(text="🎮 Демо-счёт BingX", callback_data="demo_info"))
+    builder.row(InlineKeyboardButton(text="📊 Upscale Demo", callback_data="upscale_info"))
     builder.row(InlineKeyboardButton(text="🏠 Главное меню", callback_data="back"))
     return builder.as_markup()
 
@@ -3503,20 +3503,26 @@ async def cb_more(callback: CallbackQuery):
     await callback.answer()
 
 
-@router.callback_query(F.data == "demo_info")
-async def cb_demo_info(callback: CallbackQuery):
-    text = (
-        "🎮 <b>Демо-сделки BingX</b>\n\n"
-        "Подключение ещё не выполнено. Планируем использовать только USDⓈ-M Perpetual Demo (VST), "
-        "отдельно от реального счёта.\n\n"
-        "Это следующий этап проекта, не активная функция. Сначала завершим проверку сигналов и риск-менеджера, "
-        "затем отдельно подключим только демо-среду VST и проверим выставление защитных ордеров.\n\n"
-        "🔒 На текущем этапе API-ключи не нужны. Если перейдём к демо, понадобится отдельный ключ "
-        "с разрешением на торговлю только в демо-среде; ключи нельзя отправлять в чат. "
-        "Доступа к выводу средств не будет."
-    )
-    await callback.message.edit_text(text, reply_markup=more_keyboard())
+@router.callback_query(F.data == "upscale_info")
+async def cb_upscale_info(callback: CallbackQuery):
+    if not ADMIN_USER_ID or str(callback.from_user.id) != ADMIN_USER_ID:
+        await callback.answer("Только для администратора.", show_alert=True)
+        return
+    api_key = os.getenv("UPSCALE_API_KEY", "").strip()
+    if not api_key or _SESSION is None:
+        await callback.answer("Upscale API пока недоступен.", show_alert=True)
+        return
     await callback.answer()
+    await callback.message.edit_text("Загружаю Upscale Demo: баланс, риск и позиции…")
+    try:
+        snapshot = await fetch_demo_terminal(_SESSION, api_key)
+        await callback.message.edit_text(format_demo_terminal(snapshot), reply_markup=more_keyboard())
+    except Exception as exc:
+        logging.warning("Upscale Demo menu read failed: %s", exc)
+        await callback.message.edit_text(
+            "⚠️ <b>Upscale Demo</b>\n" + html.escape(str(exc)),
+            reply_markup=more_keyboard(),
+        )
 
 
 @router.callback_query(F.data.startswith("coin:"))
