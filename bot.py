@@ -2054,6 +2054,7 @@ def more_keyboard() -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="🧪 Бэктест всех монет", callback_data="backtest_all"),
     )
     builder.row(InlineKeyboardButton(text="📊 Upscale Demo", callback_data="upscale_info"))
+    builder.row(InlineKeyboardButton(text="📐 Индикатор зон TradingView", url="https://github.com/yarikyarik0007-lab/crypto-signal-bot1/blob/main/tradingview/crypto_desk_zones.pine"))
     builder.row(InlineKeyboardButton(text="🏠 Главное меню", callback_data="back"))
     return builder.as_markup()
 
@@ -2066,6 +2067,9 @@ def coin_card_keyboard(coin: str) -> InlineKeyboardMarkup:
     )
     builder.row(InlineKeyboardButton(
         text="📈 Открыть в TradingView", url=tradingview_chart_url(coin)
+    ))
+    builder.row(InlineKeyboardButton(
+        text="📐 Индикатор зон", url="https://github.com/yarikyarik0007-lab/crypto-signal-bot1/blob/main/tradingview/crypto_desk_zones.pine"
     ))
     builder.row(
         InlineKeyboardButton(text="🔄 Обновить", callback_data=f"coin:{coin}"),
