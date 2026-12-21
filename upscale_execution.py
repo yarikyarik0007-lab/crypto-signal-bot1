@@ -52,8 +52,8 @@ def assess_account_risk(account: dict, risk: dict, projected_loss: Decimal) -> d
     """Apply conservative internal limits and the exact limits returned by Upscale."""
     if account.get("type") != "demo" or account.get("status") != "active" or not account.get("apiTrading"):
         raise UpscaleAPIError("Торговля разрешена только на активном Demo с включённым API Trading.")
-    if account.get("antifraudStatus") not in (None, "normal", "test_account"):
-        raise UpscaleAPIError("Upscale пометил аккаунт для проверки; новые входы заблокированы.")
+    if account.get("antifraudStatus") != "normal":
+        raise UpscaleAPIError("Статус проверки Upscale не normal; новые входы заблокированы.")
 
     equity = from_fp9(risk.get("currentEquity"))
     day_start = from_fp9(risk.get("dayStartEquity"))
@@ -122,8 +122,10 @@ def build_order_plan(account: dict, risk: dict, market: dict, signal: dict,
     config = market.get("config") or {}
     settings = market.get("settings") or {}
     asset = str(config.get("baseAsset", "")).upper()
-    if asset not in WATCH_ASSETS or asset not in ("BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "AVAX", "LINK", "SUI", "ZEC"):
+    if asset not in WATCH_ASSETS:
         raise UpscaleAPIError("Актив не входит в разрешённый список.")
+    if str(config.get("category", "")).lower() != "crypto" or str(account.get("availableMarkets", "")).lower() not in ("crypto", "all"):
+        raise UpscaleAPIError("Категория рынка не разрешена для этого аккаунта.")
     if settings.get("isClosed") or settings.get("isPaused") or settings.get("isCloseOnly"):
         raise UpscaleAPIError("Рынок закрыт, приостановлен или разрешает только закрытие.")
 
@@ -185,6 +187,10 @@ def build_order_plan(account: dict, risk: dict, market: dict, signal: dict,
         raise UpscaleAPIError("Размер позиции превышает лимит открытого номинала рынка.")
     if market.get("schedule") and market["schedule"].get("inPause"):
         raise UpscaleAPIError("Рынок сейчас на плановой паузе.")
+    current_spread = from_fp9(state.get("vpiSpread"))
+    max_spread = from_fp9(settings.get("maxPriceSpread"))
+    if max_spread > 0 and current_spread > max_spread:
+        raise UpscaleAPIError("Текущий спред выше разрешённого лимита рынка.")
     state = market.get("state") or {}
     block_timestamp = state.get("blockTimestamp")
     import time
@@ -245,5 +251,47 @@ async def execute_demo_signal(session, api_key: str, account: dict, risk: dict,
         "baseSize", "leverage", "stopTriggerPrice", "takeTriggerPrice"
     )}
     order = await _api(session, api_key, "POST", "/orders", payload, plan["idempotencyKey"])
-    # The order response may be queued; the caller must reconcile positions and attached orders.
-    return {"order": order, "plan": plan}
+    if not isinstance(order, dict) or order.get("status") in ("canceled_by_error", "canceled", "canceled_by_update"):
+        raise UpscaleAPIError("Upscale не принял входящий ордер.")
+    if from_fp9(order.get("stopTriggerPrice")) <= 0 or from_fp9(order.get("takeTriggerPrice")) <= 0:
+        raise UpscaleAPIError("Биржа не подтвердила оба защитных уровня в ответе на вход.")
+
+    account_id = str(account["accountId"])
+    import asyncio
+    positions, active_orders = await asyncio.gather(
+        _api(session, api_key, "GET", "/positions/" + account_id + "/active"),
+        _api(session, api_key, "GET", "/orders/" + account_id + "/active"),
+    )
+    if not isinstance(positions, list) or not isinstance(active_orders, list):
+        raise UpscaleAPIError("Не удалось сверить открытые позиции и защитные ордера.")
+    if order.get("status") == "executed":
+        position = next((p for p in positions
+                         if str(p.get("market")) == str(market["id"])
+                         and str(p.get("direction", "")).lower() == payload["direction"]
+                         and p.get("status") == "opened"), None)
+        if position is None:
+            raise UpscaleAPIError("Вход исполнен, но позиция не найдена при контрольном чтении.")
+        position_id = str(position.get("idx") or "")
+        children = [o for o in active_orders
+                    if str(o.get("positionId") or "") == position_id
+                    or str(o.get("parentOrderId") or "") == str(order.get("id"))]
+        has_stop = any(o.get("type") == "stop" and o.get("status") == "active" for o in children)
+        has_take = any(o.get("type") == "take" and o.get("status") == "active" for o in children)
+        if not (has_stop and has_take):
+            try:
+                await _api(session, api_key, "POST", "/orders", {
+                    "accountId": account_id,
+                    "marketId": str(market["id"]),
+                    "type": "take",
+                    "direction": payload["direction"],
+                    "positionId": position_id,
+                    "amount": str(position["size"]),
+                    "triggerPrice": "0",
+                }, str(uuid.uuid5(uuid.NAMESPACE_URL, "upscale-demo-emergency-close:" + str(order.get("id")))))
+            except Exception as close_error:
+                raise UpscaleAPIError(
+                    "КРИТИЧНО: не подтверждены SL/TP, аварийное закрытие также не подтверждено. "
+                    "Немедленно проверь позицию в Upscale: " + str(close_error)[:120]
+                ) from None
+            raise UpscaleAPIError("Не подтверждены оба защитных ордера; отправлено аварийное закрытие позиции.")
+    return {"order": order, "plan": plan, "positions": positions, "activeOrders": active_orders}
