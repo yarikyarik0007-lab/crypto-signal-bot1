@@ -31,13 +31,13 @@ def format_signal_funnel(rows) -> str:
     coins = set()
     scores = []
     for row in rows:
-        result = str(row.get("result") or "UNKNOWN")
+        result = str(row["result"] or "UNKNOWN")
         results[result] += 1
-        if row.get("coin"):
+        if row["coin"]:
             coins.add(str(row["coin"]).upper())
-        if row.get("score") is not None:
+        if row["score"] is not None:
             scores.append(int(row["score"]))
-        details = _details(row.get("details"))
+        details = _details(row["details"])
         if result == "FILTERED":
             for key, value in details.items():
                 if key.startswith("filter_pass_"):
