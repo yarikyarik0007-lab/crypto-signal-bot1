@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+from decimal import Decimal
 import html
 import json
 import logging
@@ -49,6 +50,57 @@ DATA_NOTE = "📡 <i>Рыночные данные BingX</i>"
 _MARKET_CACHE: dict[str, dict] = {}
 _SESSION: aiohttp.ClientSession | None = None
 _DB_POOL: asyncpg.Pool | None = None
+
+
+async def record_upscale_execution_event(
+    signal_id: int,
+    coin: str,
+    status: str,
+    reason: str | None = None,
+    order_id: str | None = None,
+    order_status: str | None = None,
+    risk_usd: str | None = None,
+    leverage: str | None = None,
+    sl_verified: bool | None = None,
+    tp_verified: bool | None = None,
+) -> bool:
+    """Persist the latest execution decision for a signal; never leak API credentials."""
+    if _DB_POOL is None:
+        logging.error("Execution journal unavailable: PostgreSQL pool is missing")
+        return False
+    try:
+        async with _DB_POOL.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO upscale_execution_journal
+                    (signal_id, coin, status, reason, order_id, order_status,
+                     risk_usd, leverage, sl_verified, tp_verified, updated_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
+                ON CONFLICT (signal_id) DO UPDATE SET
+                    coin = EXCLUDED.coin,
+                    status = EXCLUDED.status,
+                    reason = COALESCE(EXCLUDED.reason, upscale_execution_journal.reason),
+                    order_id = COALESCE(EXCLUDED.order_id, upscale_execution_journal.order_id),
+                    order_status = COALESCE(EXCLUDED.order_status, upscale_execution_journal.order_status),
+                    risk_usd = COALESCE(EXCLUDED.risk_usd, upscale_execution_journal.risk_usd),
+                    leverage = COALESCE(EXCLUDED.leverage, upscale_execution_journal.leverage),
+                    sl_verified = COALESCE(EXCLUDED.sl_verified, upscale_execution_journal.sl_verified),
+                    tp_verified = COALESCE(EXCLUDED.tp_verified, upscale_execution_journal.tp_verified),
+                    updated_at = NOW()
+                """,
+                int(signal_id), str(coin), str(status)[:24],
+                str(reason)[:500] if reason else None,
+                str(order_id)[:120] if order_id else None,
+                str(order_status)[:40] if order_status else None,
+                Decimal(str(risk_usd)) if risk_usd is not None else None,
+                Decimal(str(leverage)) if leverage is not None else None,
+                sl_verified, tp_verified,
+            )
+        return True
+    except Exception:
+        logging.exception("Could not persist Upscale execution journal event: signal=%s", signal_id)
+        return False
+
 
 async def is_auto_execution_paused() -> bool:
     """Fail closed: unavailable DB/control row always blocks new Demo entries."""
@@ -4036,6 +4088,26 @@ async def init_database() -> None:
                 )
             """)
             await conn.execute("""
+                CREATE TABLE IF NOT EXISTS upscale_execution_journal (
+                    signal_id BIGINT PRIMARY KEY REFERENCES signals(id) ON DELETE CASCADE,
+                    coin TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    reason TEXT,
+                    order_id TEXT,
+                    order_status TEXT,
+                    risk_usd NUMERIC,
+                    leverage NUMERIC,
+                    sl_verified BOOLEAN,
+                    tp_verified BOOLEAN,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            await conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_upscale_execution_journal_updated
+                ON upscale_execution_journal (updated_at DESC)
+            """)
+            await conn.execute("""
                 INSERT INTO auto_execution_control (id, paused)
                 VALUES (1, FALSE)
                 ON CONFLICT (id) DO NOTHING
@@ -4415,6 +4487,64 @@ async def cmd_auto_status(message: Message):
         f"Переменная Render: <b>{'включена' if enabled else 'выключена'}</b>\n\n"
         "Остановка блокирует только новые входы; открытые позиции не закрываются."
     )
+
+
+@router.message(Command("upscale_diagnostics"))
+async def cmd_upscale_diagnostics(message: Message):
+    """Admin-only view of the latest Demo execution decisions."""
+    if not message.from_user or not ADMIN_USER_ID or str(message.from_user.id) != ADMIN_USER_ID:
+        await message.answer("⛔ Команда доступна только администратору.")
+        return
+    if message.chat.type != "private":
+        await message.answer("Открой личный чат с ботом и повтори /upscale_diagnostics.")
+        return
+    if _DB_POOL is None:
+        await message.answer("PostgreSQL недоступен: журнал исполнения сейчас не прочитать.")
+        return
+    try:
+        async with _DB_POOL.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT signal_id, coin, status, reason, order_id, order_status,
+                       risk_usd, leverage, sl_verified, tp_verified, updated_at
+                FROM upscale_execution_journal
+                ORDER BY updated_at DESC
+                LIMIT 12
+                """
+            )
+        if not rows:
+            await message.answer(
+                "📋 <b>UPSCALE · ЖУРНАЛ ИСПОЛНЕНИЯ</b>\n\n"
+                "Записей пока нет. Они появятся при следующем сигнале, для которого проверяется автоисполнение."
+            )
+            return
+        lines = ["📋 <b>UPSCALE · ЖУРНАЛ ИСПОЛНЕНИЯ</b>", ""]
+        for row in rows:
+            lines.append(
+                f"<b>#{int(row['signal_id'])} · {html.escape(str(row['coin']))}</b> — "
+                f"<b>{html.escape(str(row['status']))}</b>"
+            )
+            if row["order_id"]:
+                lines.append(f"Ордер: <code>{html.escape(str(row['order_id']))}</code> · "
+                             f"{html.escape(str(row['order_status'] or '—'))}")
+            if row["risk_usd"] is not None or row["leverage"] is not None:
+                lines.append(
+                    f"Риск: {html.escape(str(row['risk_usd'] or '—'))} $ · "
+                    f"плечо: {html.escape(str(row['leverage'] or '—'))}×"
+                )
+            if row["sl_verified"] is not None or row["tp_verified"] is not None:
+                lines.append(
+                    f"Защита: SL {'✓' if row['sl_verified'] else '✗'} · "
+                    f"TP {'✓' if row['tp_verified'] else '✗'}"
+                )
+            if row["reason"]:
+                lines.append(f"Причина: {html.escape(str(row['reason'])[:220])}")
+            lines.append("")
+        output = "\n".join(lines)
+        await message.answer(output[:3900])
+    except Exception:
+        logging.exception("Could not read Upscale execution journal")
+        await message.answer("❌ Не удалось прочитать журнал. Подробности — в логах Render.")
 
 
 @router.message(Command("upscale_status"))

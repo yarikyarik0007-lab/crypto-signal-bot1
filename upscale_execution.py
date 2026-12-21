@@ -302,6 +302,8 @@ async def execute_demo_signal(session, api_key: str, account: dict, risk: dict,
     order = await _api(session, api_key, "POST", "/orders", payload, plan["idempotencyKey"])
     if not isinstance(order, dict) or order.get("status") in ("canceled_by_error", "canceled", "canceled_by_update"):
         raise UpscaleAPIError("Upscale не принял входящий ордер.")
+    if order.get("status") not in ("executed", "active"):
+        raise UpscaleAPIError("Upscale вернул неподтверждённый статус входящего ордера; исполнение не засчитано.")
 
     account_id = str(account["accountId"])
     import asyncio
@@ -367,4 +369,10 @@ async def execute_demo_signal(session, api_key: str, account: dict, risk: dict,
                     "Немедленно проверь ордер в Upscale: " + str(cancel_error)[:120]
                 ) from None
             raise UpscaleAPIError("SL/TP ожидающей заявки не подтверждены; заявка отменена.")
-    return {"order": order, "plan": plan, "positions": positions, "activeOrders": active_orders}
+    return {
+        "order": order,
+        "plan": plan,
+        "positions": positions,
+        "activeOrders": active_orders,
+        "protectionVerified": True,
+    }
