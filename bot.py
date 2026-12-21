@@ -4251,6 +4251,40 @@ async def cmd_upscale(message: Message):
         await status.edit_text(f"Upscale: {html.escape(str(exc))}")
 
 
+@router.message(Command("upscale_id"))
+async def cmd_upscale_id(message: Message):
+    """Show the exact Demo UUID only to the admin in a private chat."""
+    if not message.from_user or not ADMIN_USER_ID or str(message.from_user.id) != ADMIN_USER_ID:
+        await message.answer("⛔ Команда доступна только администратору.")
+        return
+    if message.chat.type != "private":
+        await message.answer("Открой личный чат с ботом и повтори /upscale_id — ID не показываю в группах.")
+        return
+    api_key = os.getenv("UPSCALE_API_KEY", "").strip()
+    if not api_key or _SESSION is None:
+        await message.answer("Upscale API пока недоступен. Проверь UPSCALE_API_KEY и повтори позже.")
+        return
+    try:
+        accounts = await fetch_demo_accounts(_SESSION, api_key)
+        if not accounts:
+            await message.answer("Активный Demo с включённым API Trading не найден.")
+            return
+        lines = ["🔐 <b>Точный Demo ID</b>", ""]
+        for index, account in enumerate(accounts, start=1):
+            account_id = str(account.get("accountId") or "")
+            if account_id:
+                lines.append(f"Demo #{index}: <code>{html.escape(account_id)}</code>")
+        lines.extend([
+            "",
+            "Скопируй UUID в Render → Environment → UPSCALE_DEMO_ACCOUNT_ID.",
+            "Не отправляй API-ключ никому и не публикуй этот ID.",
+        ])
+        await message.answer("\\n".join(lines))
+    except Exception as exc:
+        logging.warning("Upscale account ID lookup failed: %s", exc)
+        await message.answer(f"Upscale: {html.escape(str(exc))}")
+
+
 @router.message(Command("upscale_status"))
 async def cmd_upscale_status(message: Message):
     """Read-only Demo terminal: markets, risk, active positions and orders."""
