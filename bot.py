@@ -3785,6 +3785,11 @@ async def ensure_personal_tables(conn) -> None:
     await conn.execute("""
         ALTER TABLE user_risk_settings ADD COLUMN IF NOT EXISTS monitor_enabled BOOLEAN NOT NULL DEFAULT FALSE
     """)
+    # Keep previously saved settings within the agreed research limit.
+    await conn.execute("""
+        UPDATE user_risk_settings SET leverage = 5, updated_at = NOW()
+        WHERE leverage > 5
+    """)
     await conn.execute("""
         CREATE TABLE IF NOT EXISTS user_risk_prompts (
             prompt_message_id BIGINT NOT NULL,
