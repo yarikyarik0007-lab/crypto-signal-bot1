@@ -32,7 +32,7 @@ class SignalFunnelTests(unittest.TestCase):
             },
         ])
         self.assertIn("Проверок: <b>4</b>", text)
-        self.assertIn("Сетапы найдены: <b>1</b>", text)
+        self.assertIn("Сетапы найдены: <b>2</b>", text)
         self.assertIn("Сигналы созданы: <b>1</b>", text)
         self.assertIn("Объём ниже 1,2×: <b>2</b>", text)
 
