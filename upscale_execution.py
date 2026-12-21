@@ -62,8 +62,10 @@ def assess_account_risk(account: dict, risk: dict, projected_loss: Decimal) -> d
         raise UpscaleAPIError("Снимок Equity или начальный баланс некорректен.")
 
     daily_limit_pct = _decimal(account.get("maxDailyDrawdown"), "maxDailyDrawdown")
-    total_limit_pct = _decimal(account.get("maxTotalDrawdown"), "maxTotalDrawdown")
-    trailing_limit_pct = _decimal(account.get("maxTrailingTotalDrawdown"), "maxTrailingTotalDrawdown")
+    total_raw = account.get("maxTotalDrawdown")
+    trailing_raw = account.get("maxTrailingTotalDrawdown")
+    total_limit_pct = _decimal(total_raw, "maxTotalDrawdown") if total_raw is not None else Decimal("0")
+    trailing_limit_pct = _decimal(trailing_raw, "maxTrailingTotalDrawdown") if trailing_raw is not None else Decimal("0")
     if daily_limit_pct <= 0 or (total_limit_pct <= 0 and trailing_limit_pct <= 0):
         raise UpscaleAPIError("Не удалось определить официальные лимиты просадки этой фазы.")
 
@@ -80,6 +82,9 @@ def assess_account_risk(account: dict, risk: dict, projected_loss: Decimal) -> d
     else:
         max_equity = from_fp9(risk.get("maxEquity"))
         total_cap = max_equity * trailing_limit_pct / 100
+        drawdown_base = account.get("drawdownBase")
+        if drawdown_base is not None:
+            total_cap = min(total_cap, from_fp9(drawdown_base) - from_fp9(account.get("maxDrawdownStop")))
     total_cap = min(total_cap * Decimal("0.50"), initial * INTERNAL_TOTAL_DD)
     if total_used + projected_loss > total_cap:
         raise UpscaleAPIError("Вход заблокирован: недостаточный запас до общей просадки.")
@@ -140,12 +145,13 @@ def build_order_plan(account: dict, risk: dict, market: dict, signal: dict,
         raise UpscaleAPIError("Для SHORT требуется Take < цена < Stop.")
 
     leverage_map = (settings.get("maxLeverageByAccount") or {})
-    account_leverage = _decimal(leverage_map.get(str(account.get("accountId"))), "maxLeverageByAccount")
+    account_leverage_raw = leverage_map.get(str(account.get("type", "")).lower())
+    if account_leverage_raw is None:
+        raise UpscaleAPIError("Upscale не вернул лимит плеча для типа Demo.")
+    account_leverage = from_fp9(account_leverage_raw)
     leverage = min(MAX_LEVERAGE, account_leverage)
-    min_leverage_map = (settings.get("minLeverageByAccount") or {})
-    min_leverage = _decimal(min_leverage_map.get(str(account.get("accountId")), "1"), "minLeverageByAccount")
-    if leverage < min_leverage or leverage < 1:
-        raise UpscaleAPIError("Рынок не поддерживает допустимое плечо.")
+    if leverage < 1:
+        raise UpscaleAPIError("Рынок не поддерживает плечо от 1x.")
     if not signal.get("signal_id"):
         raise UpscaleAPIError("Нет стабильного ID сигнала для защиты от повторного ордера.")
 
@@ -153,17 +159,32 @@ def build_order_plan(account: dict, risk: dict, market: dict, signal: dict,
     risk_budget = equity * RISK_FRACTION
     distance = abs(price - stop)
     # Reserve 0.15% of entry notional for round-trip costs/slippage, on top of stop distance.
-    per_unit_risk = distance + price * COST_BUFFER_RATE
+    fee_rate = from_fp9(settings.get("fee"))
+    spread_limit = from_fp9(settings.get("spreadLimit"))
+    cost_rate = max(COST_BUFFER_RATE, fee_rate * Decimal("2") + (spread_limit or Decimal("0")))
+    per_unit_risk = distance + price * cost_rate
     quantity = risk_budget / per_unit_risk
     notional = quantity * price
     margin = notional / leverage
     free_balance = from_fp9((risk or {}).get("freeBalance")) if risk.get("freeBalance") is not None else None
     if free_balance is not None and margin > free_balance * (Decimal("1") - MIN_FREE_BALANCE_BUFFER):
         raise UpscaleAPIError("Недостаточно свободного баланса с резервом 10%.")
-    projected_loss = quantity * distance + quantity * price * COST_BUFFER_RATE
+    projected_loss = quantity * distance + quantity * price * cost_rate
     risk_check = assess_account_risk(account, risk, projected_loss)
     if projected_loss > risk_budget:
         raise UpscaleAPIError("Расчётный риск превышает 1% Equity.")
+
+    side_cap_raw = settings.get("maxOpenNotionalLong" if direction == "LONG" else "maxOpenNotionalShort")
+    side_cap = from_fp9(side_cap_raw) if side_cap_raw is not None else Decimal("0")
+    if side_cap > 0 and notional > side_cap:
+        raise UpscaleAPIError("Размер позиции превышает лимит открытого номинала рынка.")
+    if market.get("schedule") and market["schedule"].get("inPause"):
+        raise UpscaleAPIError("Рынок сейчас на плановой паузе.")
+    state = market.get("state") or {}
+    block_timestamp = state.get("blockTimestamp")
+    import time
+    if not block_timestamp or abs(time.time() * 1000 - float(block_timestamp)) > 30_000:
+        raise UpscaleAPIError("Котировка Upscale устарела; вход пропущен.")
 
     return {
         "accountId": str(account["accountId"]),
