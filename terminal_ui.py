@@ -9,8 +9,8 @@ COIN_EMOJI = {
     "DOGE": "Ð", "ADA": "◈", "AVAX": "▲", "LINK": "⬡", "SUI": "💧", "ZEC": "ⓩ",
 }
 STATUS = {
-    "NONE": "⚪", "WATCH": "🟠", "INTEREST_ZONE": "🔵",
-    "WAIT": "🟡", "LONG": "🟢", "SHORT": "🔴",
+    "NONE": "⚪", "WATCH": "🟠", "INTEREST_ZONE": "🎯",
+    "WAIT": "⏳", "LONG": "🟢", "SHORT": "🔴",
 }
 STATUS_LABEL = {
     "NONE": "Нет сетапа", "WATCH": "Наблюдение",
@@ -46,8 +46,8 @@ def render_terminal_home(states: dict) -> str:
 
     groups = [
         ("🟢", "СИГНАЛ LONG/SHORT", ("LONG", "SHORT")),
-        ("🟡", "ЖДЁМ", ("WAIT",)),
-        ("🔵", "УРОВЕНЬ", ("INTEREST_ZONE",)),
+        ("⏳", "ЖДЁМ", ("WAIT",)),
+        ("🎯", "УРОВЕНЬ", ("INTEREST_ZONE",)),
         ("🟠", "СЛЕЖУ", ("WATCH",)),
         ("⚪", "ПУСТО", ("NONE",)),
     ]
@@ -96,8 +96,8 @@ def terminal_home_keyboard(states: dict) -> InlineKeyboardMarkup:
 def render_market(states: dict) -> str:
     groups = [
         ("🟢 <b>СИГНАЛЫ · LONG/SHORT</b>", ("LONG", "SHORT")),
-        ("🟡 <b>ЖДЁМ ПОДТВЕРЖДЕНИЕ</b>", ("WAIT",)),
-        ("🔵 <b>УРОВЕНЬ РЯДОМ</b>", ("INTEREST_ZONE",)),
+        ("⏳ <b>ЖДЁМ ПОДТВЕРЖДЕНИЕ</b>", ("WAIT",)),
+        ("🎯 <b>УРОВЕНЬ РЯДОМ</b>", ("INTEREST_ZONE",)),
         ("🟠 <b>НАБЛЮДЕНИЕ</b>", ("WATCH",)),
         ("⚪ <b>БЕЗ СЕТАПА</b>", ("NONE",)),
     ]
