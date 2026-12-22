@@ -59,23 +59,11 @@ if barstate.islast
 
 // Observation-only webhook alert. It reports a confirmed crossing of the
 // manually configured entry level; it never places or manages an order.
-levelsValid = entry > 0 and stop > 0 and take > 0 and (
-     direction == "LONG" ? stop < entry and entry < take : take < entry and entry < stop)
+levelsValid = entry > 0 and stop > 0 and take > 0 and (direction == "LONG" ? stop < entry and entry < take : take < entry and entry < stop)
 longEntryCross = direction == "LONG" and ta.crossover(close, entry)
 shortEntryCross = direction == "SHORT" and ta.crossunder(close, entry)
-entryCross = barstate.isconfirmed and levelsValid and webhookToken != "" and
-     (longEntryCross or shortEntryCross)
+entryCross = barstate.isconfirmed and levelsValid and webhookToken != "" and (longEntryCross or shortEntryCross)
 
 if entryCross
-    payload = "{\"token\":\"" + webhookToken +
-         "\",\"source\":\"CRYPTO_DESK_ZONES\" ," +
-         "\"event\":\"ENTRY_LEVEL_CROSS\"," +
-         "\"ticker\":\"" + syminfo.tickerid + "\"," +
-         "\"interval\":\"" + timeframe.period + "\"," +
-         "\"direction\":\"" + direction + "\"," +
-         "\"price\":" + str.tostring(close, format.mintick) + "," +
-         "\"entry\":" + str.tostring(entry, format.mintick) + "," +
-         "\"stop\":" + str.tostring(stop, format.mintick) + "," +
-         "\"take\":" + str.tostring(take, format.mintick) + "," +
-         "\"bar_time_ms\":" + str.tostring(time_close) + "}"
+    payload = "{\"token\":\"" + webhookToken + "\",\"source\":\"CRYPTO_DESK_ZONES\",\"event\":\"ENTRY_LEVEL_CROSS\",\"ticker\":\"" + syminfo.tickerid + "\",\"interval\":\"" + timeframe.period + "\",\"direction\":\"" + direction + "\",\"price\":" + str.tostring(close, format.mintick) + ",\"entry\":" + str.tostring(entry, format.mintick) + ",\"stop\":" + str.tostring(stop, format.mintick) + ",\"take\":" + str.tostring(take, format.mintick) + ",\"bar_time_ms\":" + str.tostring(time_close) + "}"
     alert(payload, alert.freq_once_per_bar_close)
