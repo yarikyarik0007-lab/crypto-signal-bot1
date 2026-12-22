@@ -2153,7 +2153,7 @@ def more_keyboard() -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="🧪 Бэктест всех монет", callback_data="backtest_all"),
     )
     builder.row(InlineKeyboardButton(text="📊 Upscale Demo", callback_data="upscale_info"))
-    builder.row(InlineKeyboardButton(text="📐 Индикатор зон TradingView", url="https://github.com/yarikyarik0007-lab/crypto-signal-bot1/blob/main/tradingview/crypto_desk_zones.pine"))
+    builder.row(InlineKeyboardButton(text="📐 Индикатор зон TradingView", callback_data="indicator_zones"))
     builder.row(InlineKeyboardButton(text="🏠 Главное меню", callback_data="back"))
     return builder.as_markup()
 
@@ -2168,7 +2168,7 @@ def coin_card_keyboard(coin: str) -> InlineKeyboardMarkup:
         text="📈 Открыть в TradingView", url=tradingview_chart_url(coin)
     ))
     builder.row(InlineKeyboardButton(
-        text="📐 Индикатор зон", url="https://github.com/yarikyarik0007-lab/crypto-signal-bot1/blob/main/tradingview/crypto_desk_zones.pine"
+        text="📐 Индикатор зон", callback_data="indicator_zones"
     ))
     builder.row(
         InlineKeyboardButton(text="🔄 Обновить", callback_data=f"coin:{coin}"),
@@ -2189,6 +2189,47 @@ def back_keyboard(coin: str | None = None) -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 router = Router()
+
+
+@router.callback_query(F.data == "indicator_zones")
+async def send_zones_indicator(callback: CallbackQuery):
+    """Send the Pine source directly in Telegram instead of sending users to GitHub."""
+    await callback.answer("Готовлю файл индикатора…")
+    source_url = (
+        "https://raw.githubusercontent.com/yarikyarik0007-lab/"
+        "crypto-signal-bot1/main/tradingview/crypto_desk_zones.pine"
+    )
+    try:
+        if _SESSION is not None and not _SESSION.closed:
+            async with _SESSION.get(source_url, timeout=aiohttp.ClientTimeout(total=15)) as response:
+                response.raise_for_status()
+                source = await response.read()
+        else:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(source_url, timeout=aiohttp.ClientTimeout(total=15)) as response:
+                    response.raise_for_status()
+                    source = await response.read()
+        if not source or len(source) > 200_000:
+            raise ValueError("Некорректный размер файла индикатора")
+        await callback.message.answer_document(
+            BufferedInputFile(source, filename="crypto_desk_zones.pine"),
+            caption=(
+                "📐 <b>CRYPTO DESK ZONES · Pine Script v6</b>\\n\\n"
+                "1. Открой TradingView и нужный график.\\n"
+                "2. Перейди в Pine Editor.\\n"
+                "3. Открой полученный файл, скопируй код и вставь его в редактор.\\n"
+                "4. Нажми «Добавить на график».\\n\\n"
+                "Уровни Entry / SL / TP и зоны задаются в настройках индикатора вручную."
+            ),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="📈 Открыть Pine Editor", url="https://www.tradingview.com/pine/")
+            ]]),
+        )
+    except Exception:
+        logging.exception("Could not send TradingView zones indicator")
+        await callback.message.answer(
+            "❌ Не удалось загрузить файл индикатора. Попробуй ещё раз чуть позже."
+        )
 
 
 @router.channel_post()
