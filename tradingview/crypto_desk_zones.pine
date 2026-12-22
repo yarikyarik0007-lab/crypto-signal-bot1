@@ -67,15 +67,15 @@ entryCross = barstate.isconfirmed and levelsValid and webhookToken != "" and
      (longEntryCross or shortEntryCross)
 
 if entryCross
-    payload = "{\\"token\\":\\"" + webhookToken +
-         "\\",\\"source\\":\\"CRYPTO_DESK_ZONES\\" ," +
-         "\\"event\\":\\"ENTRY_LEVEL_CROSS\\"," +
-         "\\"ticker\\":\\"" + syminfo.tickerid + "\\"," +
-         "\\"interval\\":\\"" + timeframe.period + "\\"," +
-         "\\"direction\\":\\"" + direction + "\\"," +
-         "\\"price\\":" + str.tostring(close, format.mintick) + "," +
-         "\\"entry\\":" + str.tostring(entry, format.mintick) + "," +
-         "\\"stop\\":" + str.tostring(stop, format.mintick) + "," +
-         "\\"take\\":" + str.tostring(take, format.mintick) + "," +
-         "\\"bar_time_ms\\":" + str.tostring(time_close) + "}"
+    payload = "{\"token\":\"" + webhookToken +
+         "\",\"source\":\"CRYPTO_DESK_ZONES\" ," +
+         "\"event\":\"ENTRY_LEVEL_CROSS\"," +
+         "\"ticker\":\"" + syminfo.tickerid + "\"," +
+         "\"interval\":\"" + timeframe.period + "\"," +
+         "\"direction\":\"" + direction + "\"," +
+         "\"price\":" + str.tostring(close, format.mintick) + "," +
+         "\"entry\":" + str.tostring(entry, format.mintick) + "," +
+         "\"stop\":" + str.tostring(stop, format.mintick) + "," +
+         "\"take\":" + str.tostring(take, format.mintick) + "," +
+         "\"bar_time_ms\":" + str.tostring(time_close) + "}"
     alert(payload, alert.freq_once_per_bar_close)
