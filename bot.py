@@ -4503,8 +4503,8 @@ async def cmd_tv_token(message: Message):
         await message.answer("Webhook-токен ещё не настроен в Render.")
         return
     await message.answer(
-        "🔐 <b>TRADINGVIEW WEBHOOK TOKEN</b>\\n\\n"
-        f"<code>{html.escape(token)}</code>\\n\\n"
+        "🔐 <b>TRADINGVIEW WEBHOOK TOKEN</b>\n\n"
+        f"<code>{html.escape(token)}</code>\n\n"
         "Вставь его в поле Webhook token индикатора CRYPTO DESK ZONES. "
         "Это отдельный токен только для приёма уведомлений; API-ключи биржи сюда не подходят. "
         "Не публикуй его и не отправляй в группы."
