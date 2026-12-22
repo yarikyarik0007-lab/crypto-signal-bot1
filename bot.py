@@ -2214,11 +2214,11 @@ async def send_zones_indicator(callback: CallbackQuery):
         await callback.message.answer_document(
             BufferedInputFile(source, filename="crypto_desk_zones.pine"),
             caption=(
-                "📐 <b>CRYPTO DESK ZONES · Pine Script v6</b>\\n\\n"
-                "1. Открой TradingView и нужный график.\\n"
-                "2. Перейди в Pine Editor.\\n"
-                "3. Открой полученный файл, скопируй код и вставь его в редактор.\\n"
-                "4. Нажми «Добавить на график».\\n\\n"
+                "📐 <b>CRYPTO DESK ZONES · Pine Script v6</b>\n\n"
+                "1. Открой TradingView и нужный график.\n"
+                "2. Перейди в Pine Editor.\n"
+                "3. Открой полученный файл, скопируй код и вставь его в редактор.\n"
+                "4. Нажми «Добавить на график».\n\n"
                 "Уровни Entry / SL / TP и зоны задаются в настройках индикатора вручную."
             ),
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -4455,7 +4455,7 @@ async def cmd_upscale_id(message: Message):
             "Скопируй UUID в Render → Environment → UPSCALE_DEMO_ACCOUNT_ID.",
             "Не отправляй API-ключ никому и не публикуй этот ID.",
         ])
-        await message.answer("\\n".join(lines))
+        await message.answer("\n".join(lines))
     except Exception as exc:
         logging.warning("Upscale account ID lookup failed: %s", exc)
         await message.answer(f"Upscale: {html.escape(str(exc))}")
