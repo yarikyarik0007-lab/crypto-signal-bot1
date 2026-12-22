@@ -41,7 +41,7 @@ def test_home_dashboard_summarizes_market_states():
 def test_home_keyboard_has_all_primary_sections():
     assert callbacks(terminal_home_keyboard(sample_states())) == {
         "market", "signals", "risk", "journal", "analytics",
-        "settings", "coins", "refresh", "more", "legend",
+        "settings", "coins", "refresh", "more", "legend", "upscale_info",
     }
 
 
