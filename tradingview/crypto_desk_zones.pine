@@ -1,40 +1,85 @@
 //@version=6
-indicator("CRYPTO DESK ZONES", overlay=true, max_lines_count=20, max_labels_count=20)
+indicator("CRYPTO DESK ZONES", overlay=true, max_lines_count=30, max_labels_count=30)
 
-// Вставь уровни из карточки сигнала бота в настройки индикатора.
-// Индикатор не отправляет ордера и не подключается к бирже.
-direction = input.string("LONG", "Направление", options=["LONG", "SHORT"])
-entry = input.float(0.0, "Вход", minval=0.0, step=0.0001)
-stop = input.float(0.0, "Stop Loss", minval=0.0, step=0.0001)
-take = input.float(0.0, "Take Profit", minval=0.0, step=0.0001)
-support = input.float(0.0, "Поддержка / ретест", minval=0.0, step=0.0001)
-resistance = input.float(0.0, "Сопротивление", minval=0.0, step=0.0001)
-swingHigh = input.float(0.0, "Fibonacci: максимум", minval=0.0, step=0.0001)
-swingLow = input.float(0.0, "Fibonacci: минимум", minval=0.0, step=0.0001)
+// AUTO mode calculates levels from the chart. MANUAL mode keeps editable levels.
+// This is an analysis indicator only; it does not place or manage orders.
+mode = input.string("AUTO", "Режим", options=["AUTO", "MANUAL"])
+manualDirection = input.string("LONG", "Направление вручную", options=["LONG", "SHORT"])
+manualEntry = input.float(0.0, "Вход вручную", minval=0.0, step=0.0001)
+manualStop = input.float(0.0, "Stop Loss вручную", minval=0.0, step=0.0001)
+manualTake = input.float(0.0, "Take Profit вручную", minval=0.0, step=0.0001)
+manualSupport = input.float(0.0, "Поддержка вручную", minval=0.0, step=0.0001)
+manualResistance = input.float(0.0, "Сопротивление вручную", minval=0.0, step=0.0001)
+manualSwingHigh = input.float(0.0, "Fibonacci: максимум вручную", minval=0.0, step=0.0001)
+manualSwingLow = input.float(0.0, "Fibonacci: минимум вручную", minval=0.0, step=0.0001)
+
+lookback = input.int(100, "Окно Fibonacci (свечей)", minval=20, maxval=500)
+pivotLen = input.int(5, "Чувствительность зон (pivot)", minval=2, maxval=20)
+fastLen = input.int(21, "Быстрая EMA", minval=2, maxval=100)
+slowLen = input.int(55, "Медленная EMA", minval=5, maxval=200)
+atrLen = input.int(14, "ATR период", minval=2, maxval=100)
+atrBuffer = input.float(0.5, "Буфер стопа (ATR)", minval=0.1, maxval=3.0, step=0.1)
+riskReward = input.float(2.0, "Risk / Reward", minval=1.0, maxval=5.0, step=0.25)
 zonePct = input.float(0.25, "Ширина зоны (%)", minval=0.01, maxval=3.0, step=0.05)
 showFib = input.bool(true, "Показывать Fibonacci 0.5 / 0.618 / 0.786")
 showSR = input.bool(true, "Показывать поддержку и сопротивление")
+showEMAs = input.bool(false, "Показывать EMA")
 webhookToken = input.string("", "Webhook token (private)", confirm=true)
 
+// Trend filter. Neutral conditions do not create a directional setup.
+emaFast = ta.ema(close, fastLen)
+emaSlow = ta.ema(close, slowLen)
+trendLong = emaFast > emaSlow and close > emaSlow
+trendShort = emaFast < emaSlow and close < emaSlow
+autoDirection = trendLong ? "LONG" : trendShort ? "SHORT" : "NEUTRAL"
+direction = mode == "AUTO" ? autoDirection : manualDirection
 
+// Rolling swing range for Fibonacci retracement.
+autoHigh = ta.highest(high, lookback)
+autoLow = ta.lowest(low, lookback)
+swingHigh = mode == "AUTO" ? autoHigh : manualSwingHigh
+swingLow = mode == "AUTO" ? autoLow : manualSwingLow
 validRange = swingHigh > swingLow and swingLow > 0
 span = validRange ? swingHigh - swingLow : na
-fib50 = validRange ? (direction == "LONG" ? swingHigh - span * 0.5 : swingLow + span * 0.5) : na
-fib618 = validRange ? (direction == "LONG" ? swingHigh - span * 0.618 : swingLow + span * 0.618) : na
-fib786 = validRange ? (direction == "LONG" ? swingHigh - span * 0.786 : swingLow + span * 0.786) : na
+fib50 = validRange ? (direction == "SHORT" ? swingLow + span * 0.5 : swingHigh - span * 0.5) : na
+fib618 = validRange ? (direction == "SHORT" ? swingLow + span * 0.618 : swingHigh - span * 0.618) : na
+fib786 = validRange ? (direction == "SHORT" ? swingLow + span * 0.786 : swingHigh - span * 0.786) : na
 
-pEntry = plot(entry > 0 ? entry : na, "ENTRY", color=color.new(color.aqua, 0), linewidth=2, style=plot.style_line)
-pStop = plot(stop > 0 ? stop : na, "STOP LOSS", color=color.new(color.red, 0), linewidth=2, style=plot.style_line)
-pTake = plot(take > 0 ? take : na, "TAKE PROFIT", color=color.new(color.lime, 0), linewidth=2, style=plot.style_line)
+// Confirmed pivot zones. A pivot is only known after pivotLen bars to the right.
+pivotLow = ta.pivotlow(low, pivotLen, pivotLen)
+pivotHigh = ta.pivothigh(high, pivotLen, pivotLen)
+lastSupport = ta.valuewhen(not na(pivotLow), pivotLow, 0)
+lastResistance = ta.valuewhen(not na(pivotHigh), pivotHigh, 0)
+support = mode == "AUTO" ? lastSupport : manualSupport
+resistance = mode == "AUTO" ? lastResistance : manualResistance
+
+atr = ta.atr(atrLen)
+// The automatic entry is the 0.618 retracement; SL is beyond the swing edge.
+// TP is derived from the configured risk/reward multiple.
+autoEntry = fib618
+autoStop = direction == "LONG" ? swingLow - atr * atrBuffer : direction == "SHORT" ? swingHigh + atr * atrBuffer : na
+autoRisk = direction == "LONG" ? autoEntry - autoStop : direction == "SHORT" ? autoStop - autoEntry : na
+autoTake = direction == "LONG" ? autoEntry + autoRisk * riskReward : direction == "SHORT" ? autoEntry - autoRisk * riskReward : na
+entry = mode == "AUTO" ? autoEntry : manualEntry
+stop = mode == "AUTO" ? autoStop : manualStop
+take = mode == "AUTO" ? autoTake : manualTake
+
+setupValid = direction != "NEUTRAL" and validRange and not na(entry) and not na(stop) and not na(take) and entry > 0 and stop > 0 and take > 0 and (direction == "LONG" ? stop < entry and entry < take : take < entry and entry < stop)
+
+// Main trade levels.
+pEntry = plot(setupValid ? entry : na, "ENTRY", color=color.new(color.aqua, 0), linewidth=2, style=plot.style_linebr)
+pStop = plot(setupValid ? stop : na, "STOP LOSS", color=color.new(color.red, 0), linewidth=2, style=plot.style_linebr)
+pTake = plot(setupValid ? take : na, "TAKE PROFIT", color=color.new(color.lime, 0), linewidth=2, style=plot.style_linebr)
 fill(pEntry, pStop, color=color.new(color.red, 91), title="Risk zone")
 fill(pEntry, pTake, color=color.new(color.green, 92), title="Reward zone")
 
-pSupport = plot(showSR and support > 0 ? support : na, "SUPPORT / RETEST", color=color.new(color.blue, 0), linewidth=2, style=plot.style_stepline)
-pResistance = plot(showSR and resistance > 0 ? resistance : na, "RESISTANCE", color=color.new(color.orange, 0), linewidth=2, style=plot.style_stepline)
+// Support / resistance zones.
 supportTop = support > 0 ? support * (1 + zonePct / 100) : na
 supportBottom = support > 0 ? support * (1 - zonePct / 100) : na
 resistanceTop = resistance > 0 ? resistance * (1 + zonePct / 100) : na
 resistanceBottom = resistance > 0 ? resistance * (1 - zonePct / 100) : na
+pSupport = plot(showSR ? support : na, "SUPPORT", color=color.new(color.blue, 0), linewidth=2, style=plot.style_linebr)
+pResistance = plot(showSR ? resistance : na, "RESISTANCE", color=color.new(color.orange, 0), linewidth=2, style=plot.style_linebr)
 pST = plot(showSR ? supportTop : na, "Support zone top", color=color.new(color.blue, 100))
 pSB = plot(showSR ? supportBottom : na, "Support zone bottom", color=color.new(color.blue, 100))
 pRT = plot(showSR ? resistanceTop : na, "Resistance zone top", color=color.new(color.orange, 100))
@@ -43,39 +88,34 @@ fill(pST, pSB, color=color.new(color.blue, 88), title="Support zone")
 fill(pRT, pRB, color=color.new(color.orange, 88), title="Resistance zone")
 
 plot(showFib ? fib50 : na, "Fib 0.5", color=color.new(color.yellow, 15), linewidth=1)
-plot(showFib ? fib618 : na, "Fib 0.618", color=color.new(color.fuchsia, 10), linewidth=2)
+plot(showFib ? fib618 : na, "Fib 0.618 / ENTRY", color=color.new(color.fuchsia, 0), linewidth=2)
 plot(showFib ? fib786 : na, "Fib 0.786", color=color.new(color.purple, 15), linewidth=1)
+plot(showEMAs ? emaFast : na, "EMA fast", color=color.new(color.aqua, 25))
+plot(showEMAs ? emaSlow : na, "EMA slow", color=color.new(color.orange, 25))
 
-var table panel = table.new(position.top_right, 2, 4, border_width=1)
+// Compact status panel.
+var table panel = table.new(position.top_right, 2, 7, border_width=1)
 if barstate.islast
     table.cell(panel, 0, 0, "CRYPTO DESK", text_color=color.white, bgcolor=color.new(color.black, 0))
-    table.cell(panel, 1, 0, direction, text_color=color.white, bgcolor=direction == "LONG" ? color.new(color.green, 20) : color.new(color.red, 20))
+    table.cell(panel, 1, 0, mode + " / " + direction, text_color=color.white, bgcolor=direction == "LONG" ? color.new(color.green, 20) : direction == "SHORT" ? color.new(color.red, 20) : color.new(color.gray, 35))
     table.cell(panel, 0, 1, "ENTRY", text_color=color.aqua)
-    table.cell(panel, 1, 1, entry > 0 ? str.tostring(entry, format.mintick) : "—")
+    table.cell(panel, 1, 1, setupValid ? str.tostring(entry, format.mintick) : "—")
     table.cell(panel, 0, 2, "SL / TP", text_color=color.white)
-    table.cell(panel, 1, 2, (stop > 0 ? str.tostring(stop, format.mintick) : "—") + " / " + (take > 0 ? str.tostring(take, format.mintick) : "—"))
-    table.cell(panel, 0, 3, "TIMEFRAME", text_color=color.silver)
-    table.cell(panel, 1, 3, timeframe.period, text_color=color.silver)
+    table.cell(panel, 1, 2, setupValid ? str.tostring(stop, format.mintick) + " / " + str.tostring(take, format.mintick) : "—")
+    table.cell(panel, 0, 3, "SUP / RES", text_color=color.silver)
+    table.cell(panel, 1, 3, (support > 0 ? str.tostring(support, format.mintick) : "—") + " / " + (resistance > 0 ? str.tostring(resistance, format.mintick) : "—"))
+    table.cell(panel, 0, 4, "FIB 0.618", text_color=color.fuchsia)
+    table.cell(panel, 1, 4, validRange ? str.tostring(fib618, format.mintick) : "—")
+    table.cell(panel, 0, 5, "ZONE WIDTH", text_color=color.silver)
+    table.cell(panel, 1, 5, str.tostring(zonePct, "#.##") + "%")
+    table.cell(panel, 0, 6, "TIMEFRAME", text_color=color.silver)
+    table.cell(panel, 1, 6, timeframe.period, text_color=color.silver)
 
-// Observation-only webhook alert. It reports a confirmed crossing of the
-// manually configured entry level; it never places or manages an order.
-levelsValid = entry > 0 and stop > 0 and take > 0 and (
-     direction == "LONG" ? stop < entry and entry < take : take < entry and entry < stop)
+// Observation-only webhook. It only reports a confirmed entry-level cross;
+// it never submits, modifies, or closes an exchange order.
 longEntryCross = direction == "LONG" and ta.crossover(close, entry)
 shortEntryCross = direction == "SHORT" and ta.crossunder(close, entry)
-entryCross = barstate.isconfirmed and levelsValid and webhookToken != "" and
-     (longEntryCross or shortEntryCross)
-
+entryCross = barstate.isconfirmed and setupValid and webhookToken != "" and (longEntryCross or shortEntryCross)
 if entryCross
-    payload = "{\"token\":\"" + webhookToken +
-         "\",\"source\":\"CRYPTO_DESK_ZONES\" ," +
-         "\"event\":\"ENTRY_LEVEL_CROSS\"," +
-         "\"ticker\":\"" + syminfo.tickerid + "\"," +
-         "\"interval\":\"" + timeframe.period + "\"," +
-         "\"direction\":\"" + direction + "\"," +
-         "\"price\":" + str.tostring(close, format.mintick) + "," +
-         "\"entry\":" + str.tostring(entry, format.mintick) + "," +
-         "\"stop\":" + str.tostring(stop, format.mintick) + "," +
-         "\"take\":" + str.tostring(take, format.mintick) + "," +
-         "\"bar_time_ms\":" + str.tostring(time_close) + "}"
+    payload = "{\"token\":\"" + webhookToken + "\",\"source\":\"CRYPTO_DESK_ZONES\",\"event\":\"ENTRY_LEVEL_CROSS\",\"ticker\":\"" + syminfo.tickerid + "\",\"interval\":\"" + timeframe.period + "\",\"direction\":\"" + direction + "\",\"price\":" + str.tostring(close, format.mintick) + ",\"entry\":" + str.tostring(entry, format.mintick) + ",\"stop\":" + str.tostring(stop, format.mintick) + ",\"take\":" + str.tostring(take, format.mintick) + ",\"bar_time_ms\":" + str.tostring(time_close) + "}"
     alert(payload, alert.freq_once_per_bar_close)
