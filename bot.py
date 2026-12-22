@@ -19,6 +19,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiohttp import web
 from signal_format import format_signal_message
 from tradingview import tradingview_chart_url
+from tradingview_webhook import handle_tradingview_webhook, tradingview_webhook_health
 from trade_journal import calculate_realized_r, parse_positive_price, calculate_realized_pnl, classify_trade_price_state, format_journal_outcome
 from risk_manager import calculate_position_plan, calculate_reward_targets
 from signal_chart import render_signal_chart
@@ -3818,8 +3819,35 @@ async def cb_stats(callback: CallbackQuery):
 
 
 async def start_web_server():
-    app = web.Application()
+    app = web.Application(client_max_size=4096)
+    app["db_pool"] = _DB_POOL
+    app["tv_webhook_token"] = os.getenv("TRADINGVIEW_WEBHOOK_TOKEN", "").strip()
+    app["tv_schema_ready"] = False
+    if _DB_POOL is not None:
+        try:
+            await _DB_POOL.execute("""
+                CREATE TABLE IF NOT EXISTS tradingview_alerts (
+                    id BIGSERIAL PRIMARY KEY,
+                    ticker TEXT NOT NULL,
+                    coin TEXT NOT NULL,
+                    direction TEXT NOT NULL,
+                    event TEXT NOT NULL,
+                    timeframe TEXT NOT NULL,
+                    price NUMERIC NOT NULL,
+                    entry NUMERIC NOT NULL,
+                    stop NUMERIC NOT NULL,
+                    take NUMERIC NOT NULL,
+                    bar_time_ms BIGINT NOT NULL,
+                    received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    UNIQUE (ticker, timeframe, event, bar_time_ms)
+                )
+            """)
+            app["tv_schema_ready"] = True
+        except Exception:
+            logging.exception("Could not prepare TradingView webhook storage")
     app.router.add_get("/", lambda request: web.Response(text="Crypto Signals bot is running"))
+    app.router.add_get("/webhook/tradingview/health", tradingview_webhook_health)
+    app.router.add_post("/webhook/tradingview", handle_tradingview_webhook)
     runner = web.AppRunner(app)
     await runner.setup()
     port = int(os.getenv("PORT", 10000))
@@ -4459,6 +4487,28 @@ async def cmd_upscale_id(message: Message):
     except Exception as exc:
         logging.warning("Upscale account ID lookup failed: %s", exc)
         await message.answer(f"Upscale: {html.escape(str(exc))}")
+
+
+@router.message(Command("tv_token"))
+async def cmd_tv_token(message: Message):
+    """Reveal the dedicated TradingView webhook token only to the admin privately."""
+    if not message.from_user or not ADMIN_USER_ID or str(message.from_user.id) != ADMIN_USER_ID:
+        await message.answer("⛔ Команда доступна только администратору.")
+        return
+    if message.chat.type != "private":
+        await message.answer("Открой личный чат с ботом и повтори /tv_token.")
+        return
+    token = os.getenv("TRADINGVIEW_WEBHOOK_TOKEN", "").strip()
+    if not token:
+        await message.answer("Webhook-токен ещё не настроен в Render.")
+        return
+    await message.answer(
+        "🔐 <b>TRADINGVIEW WEBHOOK TOKEN</b>\n\n"
+        f"<code>{html.escape(token)}</code>\n\n"
+        "Вставь его в поле Webhook token индикатора CRYPTO DESK ZONES. "
+        "Это отдельный токен только для приёма уведомлений; API-ключи биржи сюда не подходят. "
+        "Не публикуй его и не отправляй в группы."
+    )
 
 
 @router.message(Command("auto_stop"))
