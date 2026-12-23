@@ -251,6 +251,10 @@ def apply(g):
         except Exception:
             logging.exception("Could not load active signals for market statuses")
 
+        # Open timestamp of the most recently closed 15m candle.
+        # All coins in this scan cycle are evaluated against the same candle.
+        last_open = (int(time.time() * 1000) // M15) * M15 - M15
+
         for coin in g["COINS"]:
             try:
                 if seen.get(coin) == last_open or time.time() * 1000 - last_open - M15 > 180_000:
