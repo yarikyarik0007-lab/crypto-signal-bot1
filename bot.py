@@ -1060,34 +1060,6 @@ async def notify_channel(sig: dict) -> bool:
         return False
 
 
-async def notify_signal_expired(sig: dict) -> bool:
-    """Best-effort channel notice when a 15m entry window expires without a fill."""
-    if not SIGNAL_CHANNEL_ID:
-        return False
-    coin = str(sig.get("coin", "UNKNOWN")).upper()
-    direction = str(sig.get("direction", "")).upper()
-    try:
-        bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
-        try:
-            await bot.send_message(
-                chat_id=SIGNAL_CHANNEL_ID,
-                text=(
-                    f"⛔ <b>СИГНАЛ ОТМЕНЁН · {html.escape(coin)} {html.escape(direction)}</b>\n"
-                    "Окно входа по 15-минутному сетапу истекло: стоп и тейк не были достигнуты. "
-                    "Не открывай позицию по старому сообщению; дождись нового подтверждённого сигнала."
-                ),
-                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(text="📈 Открыть в TradingView", url=tradingview_chart_url(coin))
-                ]]),
-            )
-        finally:
-            await bot.session.close()
-        return True
-    except Exception:
-        logging.exception("Could not send expired signal notice for %s", coin)
-        return False
-
-
 async def outbox_worker() -> None:
     """Доставляет PENDING-задачи Outbox с ограниченными повторами и backoff."""
     while True:
@@ -4604,8 +4576,6 @@ async def cmd_daily_stats(message: Message):
                     COUNT(*)::int AS total,
                     COUNT(*) FILTER (WHERE direction = 'LONG')::int AS longs,
                     COUNT(*) FILTER (WHERE direction = 'SHORT')::int AS shorts,
-                    COUNT(*) FILTER (WHERE status = 'ACTIVE')::int AS active,
-                    COUNT(*) FILTER (WHERE status = 'EXPIRED')::int AS expired,
                     COUNT(*) FILTER (WHERE status = 'WIN')::int AS wins,
                     COUNT(*) FILTER (WHERE status = 'LOSS')::int AS losses,
                     ROUND(AVG(score)::numeric, 1) AS avg_score,
@@ -4626,7 +4596,6 @@ async def cmd_daily_stats(message: Message):
         await message.answer(
             "📊 <b>CRYPTO DESK · СТАТИСТИКА ЗА СЕГОДНЯ</b>\n"
             f"Сигналов: <b>{total}</b> · LONG: <b>{row['longs'] or 0}</b> · SHORT: <b>{row['shorts'] or 0}</b>\n"
-            f"Активных: <b>{row['active'] or 0}</b> · Истекло: <b>{row['expired'] or 0}</b>\n\n"
             f"Закрытые результаты: <b>{wins} WIN / {losses} LOSS</b>\n"
             f"Win rate: <b>{rate_text}</b>\n"
             f"Итог: <b>{(row['total_r'] or 0):+.2f}R</b> · Средний результат: <b>{avg_r}</b>\n"

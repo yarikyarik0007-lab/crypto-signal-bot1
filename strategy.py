@@ -424,9 +424,6 @@ def apply(g):
                             "signal_sl": None,
                             "signal_tp": None,
                         })
-                    notifier = g.get("notify_signal_expired")
-                    if notifier:
-                        await notifier(dict(row))
                     logging.info("Live signal expired after 15m entry window: id=%s coin=%s", row["id"], row["coin"])
 
     async def market_loop():
