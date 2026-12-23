@@ -23,7 +23,7 @@ def resolve_first_entry_candle(outcome_fn, direction, entry, stop, take, candles
 def apply(g):
     ema, rsi_, macd_, atr_ = g["_ema_last"], g["compute_rsi"], g["compute_macd"], g["compute_atr"]
     fetch_orig = g["fetch_historical_klines"]
-    from scoring import apply as apply_scoring, daily_risk_snapshot
+    from scoring import apply as apply_scoring
     apply_scoring(g)
 
     score_schema_ready = False
@@ -251,29 +251,6 @@ def apply(g):
         except Exception:
             logging.exception("Could not load active signals for market statuses")
 
-        # Один запрос дневного лимита на закрытую M15-свечу, а не по два запроса на каждую монету.
-        last_open = int(time.time() * 1000) // M15 * M15 - M15
-        risk_state = g.get("_DAILY_RISK_GUARD_STATE", {})
-        if risk_state.get("candle") != last_open:
-            try:
-                async with pool.acquire() as conn:
-                    risk_row = await conn.fetchrow("""SELECT
-                        COALESCE(SUM(result_r) FILTER (
-                            WHERE status IN ('WIN', 'LOSS')
-                              AND closed_at >= date_trunc('day', NOW())
-                        ), 0) AS day_r,
-                        COUNT(*) FILTER (
-                            WHERE status = 'ACTIVE' AND strategy_version = $1
-                        ) AS opened
-                        FROM signals WHERE source = 'live'""", g["STRATEGY_VERSION"])
-                risk_state = daily_risk_snapshot(risk_row["day_r"], risk_row["opened"])
-                risk_state["candle"] = last_open
-            except Exception:
-                logging.exception("Could not verify daily risk guard; entries paused fail-closed")
-                risk_state = daily_risk_snapshot(None, None)
-                risk_state.update(candle=last_open, reason="risk_query_failed")
-            g["_DAILY_RISK_GUARD_STATE"] = risk_state
-
         for coin in g["COINS"]:
             try:
                 if seen.get(coin) == last_open or time.time() * 1000 - last_open - M15 > 180_000:
@@ -314,13 +291,6 @@ def apply(g):
                     continue
                 cache["active_signal"] = False
 
-                if risk_state.get("locked"):
-                    logging.info(
-                        "Scalp diagnostic: coin=%s candle=%s result=daily_risk_guard day_r=%s adjusted_r=%s active=%s",
-                        coin, last_open, risk_state.get("day_r"),
-                        risk_state.get("risk_adjusted_r"), risk_state.get("active_count")
-                    )
-                    continue
                 diagnostics = {}
                 sig = await asyncio.to_thread(evaluate, k[-400:], diagnostics)
                 scan_result = "SIGNAL_FOUND" if sig else "FILTERED"
@@ -371,76 +341,7 @@ def apply(g):
                             {"signal_id": signal_id, "direction": sig["direction"]}, score_data,
                         )
                         sig["signal_id"] = signal_id
-                        if os.getenv("UPSCALE_AUTO_TRADING_ENABLED", "").lower() in ("1", "true", "yes"):
-                            try:
-                                api_key = os.getenv("UPSCALE_API_KEY", "").strip()
-                                if not api_key or g.get("_SESSION") is None:
-                                    raise RuntimeError("Upscale API key or HTTP session is unavailable")
-                                snapshot = await g["fetch_demo_terminal"](g["_SESSION"], api_key)
-                                market = next(
-                                    (item for item in snapshot["markets"]
-                                     if str((item.get("config") or {}).get("baseAsset", "")).upper() == coin),
-                                    None,
-                                )
-                                if market is None:
-                                    raise RuntimeError(f"Upscale market is unavailable for {coin}")
-                                if await g["is_auto_execution_paused"]():
-                                    await g["record_upscale_execution_event"](
-                                        signal_id, coin, "PAUSED",
-                                        reason="Автооткрытие остановлено администратором.",
-                                    )
-                                    logging.warning(
-                                        "UPSCALE DEMO AUTO-ENTRY PAUSED signal=%s coin=%s",
-                                        signal_id, coin,
-                                    )
-                                else:
-                                    journal_ready = await g["record_upscale_execution_event"](
-                                        signal_id, coin, "ATTEMPTING",
-                                        reason="Проверки Demo и отправка ордера начаты.",
-                                    )
-                                    if not journal_ready:
-                                        raise RuntimeError("Журнал исполнения недоступен; вход заблокирован.")
-                                    execution = await g["execute_demo_signal"](
-                                        g["_SESSION"], api_key, snapshot["account"], snapshot["risk"],
-                                        market, sig, snapshot["positions"], snapshot["orders"],
-                                    )
-                                    plan = execution.get("plan") or {}
-                                    order = execution.get("order") or {}
-                                    protection_verified = bool(execution.get("protectionVerified"))
-                                    journal_finalized = await g["record_upscale_execution_event"](
-                                        signal_id, coin, "PROTECTED",
-                                        order_id=str(order.get("id") or "") or None,
-                                        order_status=str(order.get("status") or "") or None,
-                                        risk_usd=str(plan.get("riskUsd") or "") or None,
-                                        leverage=str(plan.get("leverageValue") or "") or None,
-                                        sl_verified=protection_verified,
-                                        tp_verified=protection_verified,
-                                    )
-                                    if not journal_finalized:
-                                        logging.critical(
-                                            "UPSCALE ORDER PROTECTED BUT JOURNAL FINAL UPDATE FAILED signal=%s order=%s",
-                                            signal_id, order.get("id"),
-                                        )
-                                    logging.warning(
-                                        "UPSCALE DEMO ORDER ACCEPTED signal=%s coin=%s order=%s risk_usd=%s leverage=%s",
-                                        signal_id, coin, order.get("id"),
-                                        plan.get("riskUsd"), plan.get("leverageValue"),
-                                    )
-                            except Exception as execution_error:
-                                error_text = str(execution_error)[:500]
-                                event_status = "CRITICAL" if "КРИТИЧНО" in error_text.upper() else "BLOCKED"
-                                await g["record_upscale_execution_event"](
-                                    signal_id, coin, event_status, reason=error_text,
-                                )
-                                logging.exception(
-                                    "UPSCALE DEMO AUTO-ENTRY BLOCKED signal=%s coin=%s reason=%s",
-                                    signal_id, coin, error_text[:180],
-                                )
-                        else:
-                            await g["record_upscale_execution_event"](
-                                signal_id, coin, "DISABLED",
-                                reason="UPSCALE_AUTO_TRADING_ENABLED выключен.",
-                            )
+                        # Signals-only mode: no exchange orders are submitted.
                         cache.update({
                             "status": sig["direction"],
                             "active_signal": True,
