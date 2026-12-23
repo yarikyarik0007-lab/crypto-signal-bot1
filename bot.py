@@ -42,8 +42,8 @@ BINGX_BASE = "https://open-api.bingx.com"
 BINGX_SYMBOL = {coin: f"{coin}-USDT" for coin in COINS}
 
 STATUS_EMOJI = {
-    "NONE": "⚪", "WATCH": "🟠", "INTEREST_ZONE": "🎯",
-    "WAIT": "⏳", "LONG": "🟢", "SHORT": "🔴",
+    "NONE": "⚪", "WATCH": "🟡", "INTEREST_ZONE": "🔵",
+    "WAIT": "🟡", "LONG": "🟢", "SHORT": "🔴",
 }
 
 
@@ -1707,11 +1707,11 @@ def render_legend() -> str:
         "",
         "🟢 <b>LONG</b> — сигнал в сторону роста.",
         "🔴 <b>SHORT</b> — сигнал в сторону снижения.",
-        "🎯 <b>Зона интереса</b> — сетап формируется рядом с уровнем.",
-        "⏳ <b>WAIT</b> — ждём подтверждения.",
-        "🟠 <b>Наблюдение</b> — условия только начинают складываться.",
+        "🔵 <b>Зона интереса</b> — сетап формируется рядом с уровнем.",
+        "🟡 <b>WAIT</b> — ждём подтверждения.",
+        "🟡 <b>Наблюдение</b> — условия только начинают складываться.",
         "⚪ <b>Нет сигнала</b> — подходящего сетапа сейчас нет.",
-        "Цветной кружок показывает статус монеты, а не цвет кнопки.",
+        "Цветной кружок показывает статус монеты. Цвета самих кнопок Telegram не настраиваются — эмодзи служат маркерами разделов.",
         "",
         "<b>Индикаторы в «Деталях»</b>",
         "RSI — перекупленность/перепроданность (0–100)",
@@ -2153,7 +2153,7 @@ def more_keyboard() -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="📰 Новости", callback_data="news"),
         InlineKeyboardButton(text="🧪 Бэктест всех монет", callback_data="backtest_all"),
     )
-    builder.row(InlineKeyboardButton(text="📊 Upscale Demo", callback_data="upscale_info"))
+    builder.row(InlineKeyboardButton(text="👁 Demo · только просмотр", callback_data="upscale_info"))
     builder.row(InlineKeyboardButton(text="📐 Индикатор зон TradingView", callback_data="indicator_zones"))
     builder.row(InlineKeyboardButton(text="🏠 Главное меню", callback_data="back"))
     return builder.as_markup()
@@ -2736,16 +2736,16 @@ async def cb_signals(callback: CallbackQuery):
                 ]
                 signal_id = int(row["id"])
                 builder.row(
-                    InlineKeyboardButton(text="✅ Я вошёл", callback_data=f"signal_enter:{signal_id}"),
-                    InlineKeyboardButton(text="⏭ Пропустить", callback_data=f"signal_skip:{signal_id}"),
+                    InlineKeyboardButton(text="🟢 Я вошёл", callback_data=f"signal_enter:{signal_id}"),
+                    InlineKeyboardButton(text="🟡 Пропустить", callback_data=f"signal_skip:{signal_id}"),
                 )
-                builder.row(InlineKeyboardButton(text="📝 Заметка", callback_data=f"signal_note:{signal_id}"))
+                builder.row(InlineKeyboardButton(text="🔵 Заметка", callback_data=f"signal_note:{signal_id}"))
                 builder.row(InlineKeyboardButton(
                     text=f"📈 {coin} · TradingView",
                     url=tradingview_chart_url(coin),
                 ))
                 builder.row(InlineKeyboardButton(
-                    text="🧮 Рассчитать позицию",
+                    text="🟡 Рассчитать позицию",
                     callback_data=f"signal_size:{signal_id}",
                 ))
         except Exception:
@@ -3222,10 +3222,10 @@ async def handle_signal_journal_reply(message: Message):
 
 def _risk_keyboard(user_id: int, market: str | None = None):
     rows = [
-        [InlineKeyboardButton(text="💰 Капитал", callback_data="risk_edit:CAPITAL"),
-         InlineKeyboardButton(text="🎯 Риск на сделку", callback_data="risk_edit:RISK_PCT")],
-        [InlineKeyboardButton(text="🛑 Дневной лимит", callback_data="risk_edit:DAILY_LOSS"),
-         InlineKeyboardButton(text="⚖️ Плечо", callback_data="risk_edit:LEVERAGE")],
+        [InlineKeyboardButton(text="🔵 Капитал", callback_data="risk_edit:CAPITAL"),
+         InlineKeyboardButton(text="🟡 Риск на сделку", callback_data="risk_edit:RISK_PCT")],
+        [InlineKeyboardButton(text="🔴 Дневной лимит", callback_data="risk_edit:DAILY_LOSS"),
+         InlineKeyboardButton(text="🔵 Плечо", callback_data="risk_edit:LEVERAGE")],
         [InlineKeyboardButton(text="Spot", callback_data="risk_market:spot"),
          InlineKeyboardButton(text="Perpetual", callback_data="risk_market:perpetual")],
         [InlineKeyboardButton(text="🔔 Включить / выключить мониторинг", callback_data="risk_monitor:toggle")],
@@ -3461,11 +3461,11 @@ async def cb_journal(callback: CallbackQuery):
         InlineKeyboardButton(text="Пропущенные", callback_data="journal:skipped"),
     )
     builder.row(
-        InlineKeyboardButton(text="🌐 Рынок", callback_data="market"),
-        InlineKeyboardButton(text="🎯 Сигналы", callback_data="signals"),
+        InlineKeyboardButton(text="🔵 Рынок", callback_data="market"),
+        InlineKeyboardButton(text="🟢 Сигналы", callback_data="signals"),
     )
     builder.row(
-        InlineKeyboardButton(text="📈 Аналитика", callback_data="analytics"),
+        InlineKeyboardButton(text="🟡 Аналитика", callback_data="analytics"),
         InlineKeyboardButton(text="🏠 Терминал", callback_data="back"),
     )
     await callback.message.edit_text("\n".join(lines), reply_markup=builder.as_markup())
