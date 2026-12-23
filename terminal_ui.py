@@ -85,10 +85,7 @@ def terminal_home_keyboard(states: dict) -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="🔵 Монеты", callback_data="coins"),
         InlineKeyboardButton(text="🔄 Обновить", callback_data="refresh"),
     )
-    builder.row(
-        InlineKeyboardButton(text="📈 Результаты", callback_data="analytics"),
-        InlineKeyboardButton(text="☰ Ещё", callback_data="more"),
-    )
+    builder.row(InlineKeyboardButton(text="☰ Ещё разделы", callback_data="more"))
     builder.row(InlineKeyboardButton(text="ℹ️ Памятка", callback_data="legend"))
     return builder.as_markup()
 
