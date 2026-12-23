@@ -4581,6 +4581,63 @@ async def cmd_auto_status(message: Message):
     )
 
 
+@router.message(Command("daily_stats"))
+async def cmd_daily_stats(message: Message):
+    """Admin-only daily signal performance summary in Europe/Rome time."""
+    if not message.from_user or not ADMIN_USER_ID or str(message.from_user.id) != ADMIN_USER_ID:
+        await message.answer("⛔ Команда доступна только администратору.")
+        return
+    if message.chat.type != "private":
+        await message.answer("Открой личный чат с ботом и повтори /daily_stats.")
+        return
+    if _DB_POOL is None:
+        await message.answer("PostgreSQL недоступен: статистику сейчас не прочитать.")
+        return
+    try:
+        async with _DB_POOL.acquire() as conn:
+            row = await conn.fetchrow("""
+                WITH bounds AS (
+                    SELECT date_trunc('day', NOW() AT TIME ZONE 'Europe/Rome')
+                           AT TIME ZONE 'Europe/Rome' AS day_start
+                )
+                SELECT
+                    COUNT(*)::int AS total,
+                    COUNT(*) FILTER (WHERE direction = 'LONG')::int AS longs,
+                    COUNT(*) FILTER (WHERE direction = 'SHORT')::int AS shorts,
+                    COUNT(*) FILTER (WHERE status = 'ACTIVE')::int AS active,
+                    COUNT(*) FILTER (WHERE status = 'EXPIRED')::int AS expired,
+                    COUNT(*) FILTER (WHERE status = 'WIN')::int AS wins,
+                    COUNT(*) FILTER (WHERE status = 'LOSS')::int AS losses,
+                    ROUND(AVG(score)::numeric, 1) AS avg_score,
+                    ROUND(COALESCE(SUM(result_r) FILTER (WHERE status IN ('WIN','LOSS')), 0)::numeric, 2) AS total_r,
+                    ROUND(AVG(result_r) FILTER (WHERE status IN ('WIN','LOSS'))::numeric, 2) AS avg_r
+                FROM signals, bounds
+                WHERE source = 'live'
+                  AND created_at >= bounds.day_start
+                  AND created_at < bounds.day_start + INTERVAL '1 day'
+            """)
+        total = row["total"] or 0
+        wins, losses = row["wins"] or 0, row["losses"] or 0
+        closed = wins + losses
+        win_rate = (wins / closed * 100) if closed else None
+        rate_text = f"{win_rate:.1f}%" if win_rate is not None else "пока нет закрытых результатов"
+        avg_score = f"{row['avg_score']:.1f}" if row["avg_score"] is not None else "—"
+        avg_r = f"{row['avg_r']:+.2f}R" if row["avg_r"] is not None else "—"
+        await message.answer(
+            "📊 <b>CRYPTO DESK · СТАТИСТИКА ЗА СЕГОДНЯ</b>\\n"
+            f"Сигналов: <b>{total}</b> · LONG: <b>{row['longs'] or 0}</b> · SHORT: <b>{row['shorts'] or 0}</b>\\n"
+            f"Активных: <b>{row['active'] or 0}</b> · Истекло: <b>{row['expired'] or 0}</b>\\n\\n"
+            f"Закрытые результаты: <b>{wins} WIN / {losses} LOSS</b>\\n"
+            f"Win rate: <b>{rate_text}</b>\\n"
+            f"Итог: <b>{(row['total_r'] or 0):+.2f}R</b> · Средний результат: <b>{avg_r}</b>\\n"
+            f"Средний балл сигналов: <b>{avg_score}/100</b>\\n\\n"
+            "Статистика сигналов и их виртуальных результатов; реальные ордера не открываются."
+        )
+    except Exception:
+        logging.exception("Could not read daily signal statistics")
+        await message.answer("❌ Не удалось прочитать дневную статистику. Попробуй ещё раз позже.")
+
+
 @router.message(Command("signal_funnel"))
 async def cmd_signal_funnel(message: Message):
     """Admin-only 24h view of strategy scan rejections and created signals."""
