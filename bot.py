@@ -4624,13 +4624,13 @@ async def cmd_daily_stats(message: Message):
         avg_score = f"{row['avg_score']:.1f}" if row["avg_score"] is not None else "—"
         avg_r = f"{row['avg_r']:+.2f}R" if row["avg_r"] is not None else "—"
         await message.answer(
-            "📊 <b>CRYPTO DESK · СТАТИСТИКА ЗА СЕГОДНЯ</b>\\n"
-            f"Сигналов: <b>{total}</b> · LONG: <b>{row['longs'] or 0}</b> · SHORT: <b>{row['shorts'] or 0}</b>\\n"
-            f"Активных: <b>{row['active'] or 0}</b> · Истекло: <b>{row['expired'] or 0}</b>\\n\\n"
-            f"Закрытые результаты: <b>{wins} WIN / {losses} LOSS</b>\\n"
-            f"Win rate: <b>{rate_text}</b>\\n"
-            f"Итог: <b>{(row['total_r'] or 0):+.2f}R</b> · Средний результат: <b>{avg_r}</b>\\n"
-            f"Средний балл сигналов: <b>{avg_score}/100</b>\\n\\n"
+            "📊 <b>CRYPTO DESK · СТАТИСТИКА ЗА СЕГОДНЯ</b>\n"
+            f"Сигналов: <b>{total}</b> · LONG: <b>{row['longs'] or 0}</b> · SHORT: <b>{row['shorts'] or 0}</b>\n"
+            f"Активных: <b>{row['active'] or 0}</b> · Истекло: <b>{row['expired'] or 0}</b>\n\n"
+            f"Закрытые результаты: <b>{wins} WIN / {losses} LOSS</b>\n"
+            f"Win rate: <b>{rate_text}</b>\n"
+            f"Итог: <b>{(row['total_r'] or 0):+.2f}R</b> · Средний результат: <b>{avg_r}</b>\n"
+            f"Средний балл сигналов: <b>{avg_score}/100</b>\n\n"
             "Статистика сигналов и их виртуальных результатов; реальные ордера не открываются."
         )
     except Exception:
