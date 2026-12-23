@@ -9,8 +9,8 @@ COIN_EMOJI = {
     "DOGE": "Ð", "ADA": "◈", "AVAX": "▲", "LINK": "⬡", "SUI": "💧", "ZEC": "ⓩ",
 }
 STATUS = {
-    "NONE": "⚪", "WATCH": "🟠", "INTEREST_ZONE": "🎯",
-    "WAIT": "⏳", "LONG": "🟢", "SHORT": "🔴",
+    "NONE": "⚪", "WATCH": "🟡", "INTEREST_ZONE": "🔵",
+    "WAIT": "🟡", "LONG": "🟢", "SHORT": "🔴",
 }
 STATUS_LABEL = {
     "NONE": "Нет сетапа", "WATCH": "Наблюдение",
@@ -45,15 +45,15 @@ def render_terminal_home(states: dict) -> str:
     online = sum(bool(s.get("ok")) for s in values)
 
     groups = [
-        ("🟢", "СИГНАЛ LONG/SHORT", ("LONG", "SHORT")),
-        ("⏳", "ЖДЁМ", ("WAIT",)),
-        ("🎯", "УРОВЕНЬ", ("INTEREST_ZONE",)),
-        ("🟠", "СЛЕЖУ", ("WATCH",)),
+        ("🟢", "СИГНАЛ LONG", ("LONG",)),
+        ("🔴", "СИГНАЛ SHORT", ("SHORT",)),
+        ("🟡", "ЖДЁМ / НАБЛЮДЕНИЕ", ("WAIT", "WATCH")),
+        ("🔵", "ЗОНА ИНТЕРЕСА", ("INTEREST_ZONE",)),
         ("⚪", "ПУСТО", ("NONE",)),
     ]
     lines = [
         "✦ <b>CRYPTO DESK</b>",
-        f"Аналитика BingX · исполнение: Upscale Demo",
+        f"Аналитика BingX · режим: только сигналы",
         f"Данные рынка: {online}/{len(values)} монет",
         "",
         f"Сетапы: <b>{len(active)}</b>  ·  Внимание: <b>{len(waiting) + len(zones) + len(watch)}</b>",
@@ -70,23 +70,23 @@ def render_terminal_home(states: dict) -> str:
 def terminal_home_keyboard(states: dict) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="🌐 Рынок", callback_data="market"),
-        InlineKeyboardButton(text="🎯 Сигналы", callback_data="signals"),
+        InlineKeyboardButton(text="🔵 Рынок", callback_data="market"),
+        InlineKeyboardButton(text="🟢 Сигналы", callback_data="signals"),
     )
     builder.row(
-        InlineKeyboardButton(text="🛡 Риск", callback_data="risk"),
-        InlineKeyboardButton(text="📒 Журнал", callback_data="journal"),
+        InlineKeyboardButton(text="🔴 Риск", callback_data="risk"),
+        InlineKeyboardButton(text="🟡 Журнал", callback_data="journal"),
     )
     builder.row(
-        InlineKeyboardButton(text="📊 Статистика", callback_data="analytics"),
+        InlineKeyboardButton(text="🟡 Статистика", callback_data="analytics"),
         InlineKeyboardButton(text="⚙️ Настройки", callback_data="settings"),
     )
     builder.row(
-        InlineKeyboardButton(text="🪙 Монеты", callback_data="coins"),
+        InlineKeyboardButton(text="🔵 Монеты", callback_data="coins"),
         InlineKeyboardButton(text="🔄 Обновить", callback_data="refresh"),
     )
     builder.row(
-        InlineKeyboardButton(text="📊 Upscale Demo", callback_data="upscale_info"),
+        InlineKeyboardButton(text="📈 Результаты", callback_data="analytics"),
         InlineKeyboardButton(text="☰ Ещё", callback_data="more"),
     )
     builder.row(InlineKeyboardButton(text="ℹ️ Памятка", callback_data="legend"))
@@ -95,10 +95,10 @@ def terminal_home_keyboard(states: dict) -> InlineKeyboardMarkup:
 
 def render_market(states: dict) -> str:
     groups = [
-        ("🟢 <b>СИГНАЛЫ · LONG/SHORT</b>", ("LONG", "SHORT")),
-        ("⏳ <b>ЖДЁМ ПОДТВЕРЖДЕНИЕ</b>", ("WAIT",)),
-        ("🎯 <b>УРОВЕНЬ РЯДОМ</b>", ("INTEREST_ZONE",)),
-        ("🟠 <b>НАБЛЮДЕНИЕ</b>", ("WATCH",)),
+        ("🟢 <b>LONG</b>", ("LONG",)),
+        ("🔴 <b>SHORT</b>", ("SHORT",)),
+        ("🟡 <b>ЖДЁМ ПОДТВЕРЖДЕНИЕ</b>", ("WAIT", "WATCH")),
+        ("🔵 <b>ЗОНА ИНТЕРЕСА</b>", ("INTEREST_ZONE",)),
         ("⚪ <b>БЕЗ СЕТАПА</b>", ("NONE",)),
     ]
     lines = ["🌐 <b>ОБЗОР РЫНКА</b>", "<i>BingX · текущие котировки</i>", ""]
@@ -198,13 +198,12 @@ def render_risk_page() -> str:
     return "\n".join([
         "🛡 <b>МОЙ РИСК</b>",
         "",
-        "• Риск на сделку: максимум 1% Equity по стопу.",
-        "• Плечо: до 5×, но не выше фактического лимита рынка. При неоднозначном лимите используется самый консервативный cap.",
-        "• Размер позиции считается от стопа, не от маржи.",
-        "• Стоп и тейк должны прикрепиться при открытии.",
+        "🔴 Автоматических сделок нет — бот только анализирует рынок.",
+        "🟡 Перед входом проверь цену, стоп, тейк и соотношение риск/прибыль.",
+        "🔵 Не догоняй цену: если уровень уже пройден, пропусти сигнал.",
         "",
-        "При недоступности данных риска или защитных ордеров вход блокируется.",
-        "Детали счёта: /upscale_status",
+        "Решение о сделке и размере риска принимаешь самостоятельно.",
+        "Статистика сигналов: /daily_stats",
     ])
 
 
@@ -213,8 +212,8 @@ def render_settings_page() -> str:
         "⚙️ <b>НАСТРОЙКИ</b>",
         "",
         "Сигналы: <b>BingX · 15м вход / 1ч тренд</b>",
-        "Исполнение: <b>только Upscale Demo</b>",
-        "Риск: <b>1% Equity по стопу</b> · плечо до <b>5× или лимита рынка</b>",
+        "Режим: <b>только сигналы · без автоисполнения</b>",
+        "Вход: <b>15м</b> · фильтр тренда: <b>1ч</b>",
         "Фильтр качества: <b>85/100+</b> · меньше, но строже.",
-        "Счёт и позиции: <b>/upscale_status</b>",
+        "Дневной отчёт: <b>/daily_stats</b>",
     ])
