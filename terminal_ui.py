@@ -135,15 +135,15 @@ def market_keyboard(states: dict) -> InlineKeyboardMarkup:
 def section_keyboard(back="back") -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="🌐 Рынок", callback_data="market"),
-        InlineKeyboardButton(text="🎯 Сигналы", callback_data="signals"),
+        InlineKeyboardButton(text="🔵 Рынок", callback_data="market"),
+        InlineKeyboardButton(text="🟢 Сигналы", callback_data="signals"),
     )
     builder.row(
-        InlineKeyboardButton(text="🛡 Риск", callback_data="risk"),
-        InlineKeyboardButton(text="📒 Журнал", callback_data="journal"),
+        InlineKeyboardButton(text="🔴 Риск", callback_data="risk"),
+        InlineKeyboardButton(text="🟡 Журнал", callback_data="journal"),
     )
     builder.row(
-        InlineKeyboardButton(text="📊 Статистика", callback_data="analytics"),
+        InlineKeyboardButton(text="🟡 Статистика", callback_data="analytics"),
         InlineKeyboardButton(text="⚙️ Настройки", callback_data="settings"),
     )
     builder.row(InlineKeyboardButton(text="🏠 Терминал", callback_data=back))
