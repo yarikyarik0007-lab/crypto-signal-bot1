@@ -1,81 +1,97 @@
 //@version=6
-indicator("CRYPTO DESK ZONES", overlay=true, max_lines_count=20, max_labels_count=20)
+indicator("CRYPTO DESK • AUTO ZONES", overlay=true, max_lines_count=50, max_labels_count=20)
 
-// Вставь уровни из карточки сигнала бота в настройки индикатора.
-// Индикатор не отправляет ордера и не подключается к бирже.
-direction = input.string("LONG", "Направление", options=["LONG", "SHORT"])
-entry = input.float(0.0, "Вход", minval=0.0, step=0.0001)
-stop = input.float(0.0, "Stop Loss", minval=0.0, step=0.0001)
-take = input.float(0.0, "Take Profit", minval=0.0, step=0.0001)
-support = input.float(0.0, "Поддержка / ретест", minval=0.0, step=0.0001)
-resistance = input.float(0.0, "Сопротивление", minval=0.0, step=0.0001)
-swingHigh = input.float(0.0, "Fibonacci: максимум", minval=0.0, step=0.0001)
-swingLow = input.float(0.0, "Fibonacci: минимум", minval=0.0, step=0.0001)
-zonePct = input.float(0.25, "Ширина зоны (%)", minval=0.01, maxval=3.0, step=0.05)
-showFib = input.bool(true, "Показывать Fibonacci 0.5 / 0.618 / 0.786")
-showSR = input.bool(true, "Показывать поддержку и сопротивление")
-webhookToken = input.string("", "Webhook token (private)", confirm=true)
+// ── НАСТРОЙКИ
+pivotLen = input.int(8, "Чувствительность уровней", minval=2, maxval=30)
+zonePct = input.float(0.20, "Ширина зоны (%)", minval=0.01, maxval=2.0, step=0.01)
+fibLookback = input.int(100, "Период Fibonacci", minval=20, maxval=500)
+showZones = input.bool(true, "Автоматические поддержка / сопротивление")
+showFib = input.bool(true, "Fibonacci 0.5 / 0.618 / 0.786")
+showEma = input.bool(true, "EMA 20 / 50")
+showPanel = input.bool(true, "Информационная панель")
+showTradeLevels = input.bool(false, "Показывать мои Entry / SL / TP")
+entry = input.float(0.0, "Entry (0 = выкл.)", minval=0.0)
+stop = input.float(0.0, "Stop Loss (0 = выкл.)", minval=0.0)
+take = input.float(0.0, "Take Profit (0 = выкл.)", minval=0.0)
 
+// ── АВТОМАТИЧЕСКИЕ УРОВНИ ПО ПОДТВЕРЖДЁННЫМ PIVOT
+pivotHigh = ta.pivothigh(high, pivotLen, pivotLen)
+pivotLow = ta.pivotlow(low, pivotLen, pivotLen)
 
-validRange = swingHigh > swingLow and swingLow > 0
-span = validRange ? swingHigh - swingLow : na
-fib50 = validRange ? (direction == "LONG" ? swingHigh - span * 0.5 : swingLow + span * 0.5) : na
-fib618 = validRange ? (direction == "LONG" ? swingHigh - span * 0.618 : swingLow + span * 0.618) : na
-fib786 = validRange ? (direction == "LONG" ? swingHigh - span * 0.786 : swingLow + span * 0.786) : na
+var float resistance = na
+var float support = na
 
-pEntry = plot(entry > 0 ? entry : na, "ENTRY", color=color.new(color.aqua, 0), linewidth=2, style=plot.style_line)
-pStop = plot(stop > 0 ? stop : na, "STOP LOSS", color=color.new(color.red, 0), linewidth=2, style=plot.style_line)
-pTake = plot(take > 0 ? take : na, "TAKE PROFIT", color=color.new(color.lime, 0), linewidth=2, style=plot.style_line)
-fill(pEntry, pStop, color=color.new(color.red, 91), title="Risk zone")
-fill(pEntry, pTake, color=color.new(color.green, 92), title="Reward zone")
+if not na(pivotHigh)
+    resistance := pivotHigh
+if not na(pivotLow)
+    support := pivotLow
 
-pSupport = plot(showSR and support > 0 ? support : na, "SUPPORT / RETEST", color=color.new(color.blue, 0), linewidth=2, style=plot.style_stepline)
-pResistance = plot(showSR and resistance > 0 ? resistance : na, "RESISTANCE", color=color.new(color.orange, 0), linewidth=2, style=plot.style_stepline)
-supportTop = support > 0 ? support * (1 + zonePct / 100) : na
-supportBottom = support > 0 ? support * (1 - zonePct / 100) : na
-resistanceTop = resistance > 0 ? resistance * (1 + zonePct / 100) : na
-resistanceBottom = resistance > 0 ? resistance * (1 - zonePct / 100) : na
-pST = plot(showSR ? supportTop : na, "Support zone top", color=color.new(color.blue, 100))
-pSB = plot(showSR ? supportBottom : na, "Support zone bottom", color=color.new(color.blue, 100))
-pRT = plot(showSR ? resistanceTop : na, "Resistance zone top", color=color.new(color.orange, 100))
-pRB = plot(showSR ? resistanceBottom : na, "Resistance zone bottom", color=color.new(color.orange, 100))
-fill(pST, pSB, color=color.new(color.blue, 88), title="Support zone")
-fill(pRT, pRB, color=color.new(color.orange, 88), title="Resistance zone")
+resTop = not na(resistance) ? resistance * (1 + zonePct / 100) : na
+resBottom = not na(resistance) ? resistance * (1 - zonePct / 100) : na
+supTop = not na(support) ? support * (1 + zonePct / 100) : na
+supBottom = not na(support) ? support * (1 - zonePct / 100) : na
 
-plot(showFib ? fib50 : na, "Fib 0.5", color=color.new(color.yellow, 15), linewidth=1)
-plot(showFib ? fib618 : na, "Fib 0.618", color=color.new(color.fuchsia, 10), linewidth=2)
-plot(showFib ? fib786 : na, "Fib 0.786", color=color.new(color.purple, 15), linewidth=1)
+pRes = plot(showZones ? resistance : na, "Сопротивление", color=color.orange, linewidth=2, style=plot.style_stepline)
+pResTop = plot(showZones ? resTop : na, "Верх сопротивления", color=color.new(color.orange, 100))
+pResBottom = plot(showZones ? resBottom : na, "Низ сопротивления", color=color.new(color.orange, 100))
+fill(pResTop, pResBottom, color=color.new(color.orange, 86), title="Зона сопротивления")
 
-var table panel = table.new(position.top_right, 2, 4, border_width=1)
-if barstate.islast
+pSup = plot(showZones ? support : na, "Поддержка", color=color.aqua, linewidth=2, style=plot.style_stepline)
+pSupTop = plot(showZones ? supTop : na, "Верх поддержки", color=color.new(color.aqua, 100))
+pSupBottom = plot(showZones ? supBottom : na, "Низ поддержки", color=color.new(color.aqua, 100))
+fill(pSupTop, pSupBottom, color=color.new(color.aqua, 86), title="Зона поддержки")
+
+// ── FIBONACCI ОТ ДИАПАЗОНА ПОСЛЕДНИХ СВЕЧЕЙ
+swingHigh = ta.highest(high, fibLookback)
+swingLow = ta.lowest(low, fibLookback)
+swingRange = swingHigh - swingLow
+fib50 = swingLow + swingRange * 0.5
+fib618 = swingLow + swingRange * 0.618
+fib786 = swingLow + swingRange * 0.786
+
+plot(showFib ? fib50 : na, "Fib 0.5", color=color.yellow, linewidth=1)
+plot(showFib ? fib618 : na, "Fib 0.618", color=color.fuchsia, linewidth=2)
+plot(showFib ? fib786 : na, "Fib 0.786", color=color.purple, linewidth=1)
+
+// ── ТРЕНД И ВОЛАТИЛЬНОСТЬ
+ema20 = ta.ema(close, 20)
+ema50 = ta.ema(close, 50)
+plot(showEma ? ema20 : na, "EMA 20", color=color.lime, linewidth=2)
+plot(showEma ? ema50 : na, "EMA 50", color=color.blue, linewidth=2)
+
+atrValue = ta.atr(14)
+volAverage = ta.sma(volume, 20)
+volRatio = volAverage > 0 ? volume / volAverage : na
+trendText = ema20 > ema50 ? "ВВЕРХ" : ema20 < ema50 ? "ВНИЗ" : "БОКОВОЙ"
+volumeText = na(volRatio) ? "н/д" : str.tostring(volRatio, "#.##") + "x"
+
+// ── РУЧНЫЕ УРОВНИ СДЕЛКИ (ПО ЖЕЛАНИЮ)
+pEntry = plot(showTradeLevels and entry > 0 ? entry : na, "ENTRY", color=color.white, linewidth=2, style=plot.style_linebr)
+pStop = plot(showTradeLevels and stop > 0 ? stop : na, "STOP LOSS", color=color.red, linewidth=2, style=plot.style_linebr)
+pTake = plot(showTradeLevels and take > 0 ? take : na, "TAKE PROFIT", color=color.green, linewidth=2, style=plot.style_linebr)
+fill(pEntry, pStop, color=color.new(color.red, 90), title="Риск")
+fill(pEntry, pTake, color=color.new(color.green, 91), title="Потенциал")
+
+// ── ПАНЕЛЬ
+var table panel = table.new(position.top_right, 2, 7, border_width=1)
+if barstate.islast and showPanel
     table.cell(panel, 0, 0, "CRYPTO DESK", text_color=color.white, bgcolor=color.new(color.black, 0))
-    table.cell(panel, 1, 0, direction, text_color=color.white, bgcolor=direction == "LONG" ? color.new(color.green, 20) : color.new(color.red, 20))
-    table.cell(panel, 0, 1, "ENTRY", text_color=color.aqua)
-    table.cell(panel, 1, 1, entry > 0 ? str.tostring(entry, format.mintick) : "—")
-    table.cell(panel, 0, 2, "SL / TP", text_color=color.white)
-    table.cell(panel, 1, 2, (stop > 0 ? str.tostring(stop, format.mintick) : "—") + " / " + (take > 0 ? str.tostring(take, format.mintick) : "—"))
-    table.cell(panel, 0, 3, "TIMEFRAME", text_color=color.silver)
-    table.cell(panel, 1, 3, timeframe.period, text_color=color.silver)
+    table.cell(panel, 1, 0, timeframe.period, text_color=color.white, bgcolor=color.new(color.black, 0))
+    table.cell(panel, 0, 1, "Тренд EMA", text_color=color.silver)
+    table.cell(panel, 1, 1, trendText, text_color=ema20 > ema50 ? color.lime : ema20 < ema50 ? color.red : color.silver)
+    table.cell(panel, 0, 2, "ATR 14", text_color=color.silver)
+    table.cell(panel, 1, 2, str.tostring(atrValue, format.mintick), text_color=color.white)
+    table.cell(panel, 0, 3, "Объём / средний", text_color=color.silver)
+    table.cell(panel, 1, 3, volumeText, text_color=not na(volRatio) and volRatio >= 1.2 ? color.lime : color.orange)
+    table.cell(panel, 0, 4, "Поддержка", text_color=color.aqua)
+    table.cell(panel, 1, 4, na(support) ? "ищем…" : str.tostring(support, format.mintick), text_color=color.aqua)
+    table.cell(panel, 0, 5, "Сопротивление", text_color=color.orange)
+    table.cell(panel, 1, 5, na(resistance) ? "ищем…" : str.tostring(resistance, format.mintick), text_color=color.orange)
+    table.cell(panel, 0, 6, "Ширина зоны", text_color=color.silver)
+    table.cell(panel, 1, 6, str.tostring(zonePct, "#.##") + "%", text_color=color.white)
+else if barstate.islast and not showPanel
+    table.clear(panel, 0, 0, 1, 6)
 
-// Observation-only webhook alert. It reports a confirmed crossing of the
-// manually configured entry level; it never places or manages an order.
-levelsValid = entry > 0 and stop > 0 and take > 0 and (
-     direction == "LONG" ? stop < entry and entry < take : take < entry and entry < stop)
-longEntryCross = direction == "LONG" and ta.crossover(close, entry)
-shortEntryCross = direction == "SHORT" and ta.crossunder(close, entry)
-entryCross = barstate.isconfirmed and levelsValid and webhookToken != "" and
-     (longEntryCross or shortEntryCross)
-
-if entryCross
-    payload = "{\"token\":\"" + webhookToken +
-         "\",\"source\":\"CRYPTO_DESK_ZONES\" ," +
-         "\"event\":\"ENTRY_LEVEL_CROSS\"," +
-         "\"ticker\":\"" + syminfo.tickerid + "\"," +
-         "\"interval\":\"" + timeframe.period + "\"," +
-         "\"direction\":\"" + direction + "\"," +
-         "\"price\":" + str.tostring(close, format.mintick) + "," +
-         "\"entry\":" + str.tostring(entry, format.mintick) + "," +
-         "\"stop\":" + str.tostring(stop, format.mintick) + "," +
-         "\"take\":" + str.tostring(take, format.mintick) + "," +
-         "\"bar_time_ms\":" + str.tostring(time_close) + "}"
-    alert(payload, alert.freq_once_per_bar_close)
+// ── УСЛОВИЯ ОПОВЕЩЕНИЯ: ТОЛЬКО ИНФОРМАЦИЯ, БЕЗ ОРДЕРОВ
+alertcondition(not na(pivotHigh), "Новое сопротивление", "CRYPTO DESK: подтверждено новое сопротивление")
+alertcondition(not na(pivotLow), "Новая поддержка", "CRYPTO DESK: подтверждена новая поддержка")
