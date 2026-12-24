@@ -1,0 +1,19 @@
+dimension,grp,n,wins,win_rate_pct,avg_net_r,sum_net_r,sum_gross_r,net_profit_factor,sample_note
+coin,ADA,6,1,16.7,-0.718,-4.31,-3.00,0.293,PRELIMINARY: n<30
+coin,AVAX,6,2,33.3,-0.202,-1.21,0.00,0.749,PRELIMINARY: n<30
+coin,BNB,7,1,14.3,-0.827,-5.79,-4.00,0.234,PRELIMINARY: n<30
+coin,BTC,5,1,20.0,-0.646,-3.23,-2.00,0.353,PRELIMINARY: n<30
+coin,DOGE,9,4,44.4,0.128,1.15,3.00,1.193,PRELIMINARY: n<30
+coin,ETH,13,3,23.1,-0.508,-6.60,-4.00,0.456,PRELIMINARY: n<30
+coin,LINK,8,0,0.0,-1.171,-9.37,-8.00,,PRELIMINARY: n<30
+coin,SOL,5,0,0.0,-1.252,-6.26,-5.00,,PRELIMINARY: n<30
+coin,SUI,7,0,0.0,-1.176,-8.23,-7.00,,PRELIMINARY: n<30
+coin,XRP,5,1,20.0,-0.594,-2.97,-2.00,0.379,PRELIMINARY: n<30
+coin,ZEC,7,1,14.3,-0.723,-5.06,-4.00,0.261,PRELIMINARY: n<30
+direction_x_H1,LONG / TREND_UP,23,7,30.4,-0.309,-7.11,-2.00,0.639,PRELIMINARY: n<30
+direction_x_H1,SHORT / TREND_DOWN,55,7,12.7,-0.814,-44.77,-34.00,0.219,
+exit_reason,STOP_LOSS,64,0,0.0,-1.204,-77.08,-64.00,,
+exit_reason,TAKE_PROFIT,14,14,100.0,1.800,25.20,28.00,,PRELIMINARY: n<30
+holding_bars,1 (first next 15m candle),78,14,17.9,-0.665,-51.88,-36.00,0.327,
+score,100,29,6,20.7,-0.596,-17.28,-11.00,0.385,PRELIMINARY: n<30
+score,90,49,8,16.3,-0.706,-34.60,-25.00,0.294,
