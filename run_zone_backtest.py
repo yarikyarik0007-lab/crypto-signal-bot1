@@ -4,7 +4,7 @@ Research only. No order execution. Uses only fully closed M15/H1/H4 bars for sig
 and subsequent M1 bars for exits. Default lookback is 30 days.
 """
 from __future__ import annotations
-import csv, json, os, sys, time
+import bisect, csv, json, os, sys, time
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
@@ -72,8 +72,9 @@ def aggregate(minutes, interval_ms):
 
 def run_symbol(symbol, minutes):
     m15, h1, h4 = aggregate(minutes, 15*INTERVAL_MS), aggregate(minutes, 60*INTERVAL_MS), aggregate(minutes, 240*INTERVAL_MS)
-    trades, last_exit_t = [], -1
+    trades, last_exit_t, unresolved = [], -1, 0
     h1_i = h4_i = 0
+    minute_times = [c['t'] for c in minutes]
     for i in range(400, len(m15)):
         signal = m15[i]
         signal_close_t = signal["t"] + 15*INTERVAL_MS
@@ -113,7 +114,7 @@ def run_symbol(symbol, minutes):
             "bars_held_m1": outcome["bars_held"], "net_r": round(net_r, 4)
         })
         last_exit_t = future[min(outcome["bars_held"]-1, len(future)-1)]["t"] + INTERVAL_MS
-    return trades
+    return trades, unresolved
 
 
 def summarize(trades):
