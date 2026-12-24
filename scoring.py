@@ -266,8 +266,9 @@ def apply(g):
 
     original_fetch_coin = g.get("fetch_coin_data")
     if original_fetch_coin:
-        async def fetch_coin_with_score(coin):
-            fresh = await original_fetch_coin(coin)
+        async def fetch_coin_with_score(coin, interval="4h"):
+            # Preserve timeframe selected from the Telegram coin card.
+            fresh = await original_fetch_coin(coin, interval)
             previous = g.get("_MARKET_CACHE", {}).get(coin, {})
             for key in ("score", "direction", "score_items", "near_level", "level",
                         "trend_15m", "active_signal", "signal_entry", "signal_sl", "signal_tp"):
@@ -363,8 +364,16 @@ def apply(g):
             score_value = state.get("score")
             score_label = f"{int(score_value)}/100" if score_value is not None else "ожидает расчёта"
             direction = state.get("direction") or "не определено"
+            status_label = {
+                "WAIT": "Ожидание",
+                "WATCH": "Наблюдение",
+                "INTEREST_ZONE": "Зона интереса",
+                "NONE": "Нет условий",
+                "LONG": "LONG",
+                "SHORT": "SHORT",
+            }.get(status, status)
             lines = [
-                f"🪙 <b>{state.get('coin', '?')}</b> · {emoji} <b>{status}</b>",
+                f"🪙 <b>{state.get('coin', '?')}</b> · {emoji} <b>{status_label}</b>",
                 f"Оценка условий: <b>{score_label}</b>",
                 f"Направление: <b>{direction}</b>",
                 "",
