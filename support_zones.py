@@ -59,7 +59,8 @@ def analyze_support_resistance(candles, direction=None, lookback=240, pivot_wind
         low = max(lows,key=lambda x:x[1]); high = max(highs,key=lambda x:x[1])
         if high[0] > low[0]:
             for ratio in (0.5,0.618,0.786):
-                out["fib"].append({"ratio":ratio,"price":high[0]-(high[0]-low[0])*ratio})
+                price_level = (high[0]-(high[0]-low[0])*ratio) if low[1] < high[1] else (low[0]+(high[0]-low[0])*ratio)
+                out["fib"].append({"ratio":ratio,"price":price_level})
     side = "support" if str(direction).upper()=="LONG" else "resistance"
     zones = out["supports" if side=="support" else "resistances"]
     candle = data[-1]; candidates=[]
