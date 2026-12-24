@@ -134,7 +134,7 @@ def hit_one(direction,sl,tp,c):
     if ht: return "TAKE_PROFIT",tp
     return None,None
 
-async def resolve(session,coin,k,cand,entry_mode,m1_cache,expire_after_first_bar=False):
+async def resolve(session,coin,k,cand,entry_mode,m1_cache,expire_after_first_bar=False,use_m1_on_dual=True):
     i=cand["i"]; sig=cand["sig"]; d=cand["direction"]; sign=1 if d=="LONG" else -1
     ei=i+1
     if ei>=len(k): return None,"NO_NEXT_CANDLE"
@@ -161,14 +161,18 @@ async def resolve(session,coin,k,cand,entry_mode,m1_cache,expire_after_first_bar
                     "signal_stop_pct":cand["stop_pct"],"signal_stop_atr":cand["stop_atr"],
                     "atr":cand["atr"]}, "EXPIRED"
             continue
-        if (d=="LONG" and c["l"]<=sl and c["h"]>=tp) or (d=="SHORT" and c["h"]>=sl and c["l"]<=tp):
+        dual=(d=="LONG" and c["l"]<=sl and c["h"]>=tp) or (d=="SHORT" and c["h"]>=sl and c["l"]<=tp)
+        if dual and use_m1_on_dual:
             m1,mstatus=await fetch_m1_resolution(session,coin,c,sl,tp,d,m1_cache)
             if m1 is None:
                 last=c
                 return {"status":"UNRESOLVED_M1","coin":coin,"direction":d,"signal_i":i,"entry_i":ei,
-                    "entry":entry,"sl":sl,"tp":tp,"last_mark":last["c"],"unrealized_R":(last["c"]-entry)*sign/risk,
+                    "entry":entry,"sl":sl,"tp":tp,"last_mark":last["c"],"unrealized_R":(last["c"]-entry)/risk*sign,
                     "reason":mstatus,"ambiguous_time":utc(c["t"])}, "UNRESOLVED"
             reason,fill=m1
+        elif dual:
+            # Exact live behavior: strategy.py counts SL first when both levels are touched in one 15m candle.
+            reason,fill="STOP_LOSS_BOTH_15M",sl
         gross=(float(fill)-entry)*sign/risk; fees=FEE*entry/risk
         return {"status":"CLOSED","coin":coin,"direction":d,"signal_i":i,"entry_i":ei,"entry":entry,
             "sl":sl,"tp":tp,"exit_i":j,"exit_price":float(fill),"exit_reason":reason,
@@ -182,7 +186,7 @@ async def resolve(session,coin,k,cand,entry_mode,m1_cache,expire_after_first_bar
         "stop_pct":abs(entry-sl)/entry*100,"stop_atr":abs(entry-sl)/(cand["atr"] or 1e-30),
         "signal_stop_pct":cand["stop_pct"],"signal_stop_atr":cand["stop_atr"],"atr":cand["atr"]}, "UNRESOLVED"
 
-async def run_variant(session,coin,k,candidates,name,entry_mode,cooldown_from_signal,one_active,expire_after_first_bar=False):
+async def run_variant(session,coin,k,candidates,name,entry_mode,cooldown_from_signal,one_active,expire_after_first_bar=False,use_m1_on_dual=True):
     closed=[]; open_rows=[]; expired_rows=[]; skipped=Counter(); selected=0; next_allowed=0; m1_cache={}
     for cand in candidates:
         i=cand["i"]
@@ -192,7 +196,7 @@ async def run_variant(session,coin,k,candidates,name,entry_mode,cooldown_from_si
         # Variant A's cooldown is signal-triggered even if the next-open entry is invalid.
         if cooldown_from_signal:
             next_allowed=i+COOLDOWN
-        row,status=await resolve(session,coin,k,cand,entry_mode,m1_cache,expire_after_first_bar)
+        row,status=await resolve(session,coin,k,cand,entry_mode,m1_cache,expire_after_first_bar,use_m1_on_dual)
         if row is None:
             skipped[status]+=1
             continue
@@ -289,11 +293,11 @@ async def main():
             stop_rows.extend([{"coin":coin,"signal_stop_pct":x["stop_pct"],"signal_stop_atr":x["stop_atr"],
                 "signal_entry":x["signal_price"],"stop_distance":x["stop_distance"],"atr":x["atr"]} for x in candidates])
             variants=[
-                ("A1_signal_close_follow_cooldown_from_signal","signal_close",True,False,False),
-                ("A2_next_open_follow_cooldown_from_signal","next_open",True,False,False),
-                ("B_next_open_bot_expiry_one_active_cooldown_after_sl_tp","next_open",False,True,True)]
-            for name,mode,from_signal,one,expire_first in variants:
-                closed,opened,expired,meta=await run_variant(session,coin,k,candidates,name,mode,from_signal,one,expire_first)
+                ("A1_signal_close_follow_cooldown_from_signal","signal_close",True,False,False,True),
+                ("A2_next_open_follow_cooldown_from_signal","next_open",True,False,False,True),
+                ("B_next_open_bot_expiry_one_active_cooldown_after_sl_tp","next_open",False,True,True,False)]
+            for name,mode,from_signal,one,expire_first,use_m1 in variants:
+                closed,opened,expired,meta=await run_variant(session,coin,k,candidates,name,mode,from_signal,one,expire_first,use_m1)
                 all_closed.extend(closed); all_open.extend(opened); all_expired.extend(expired)
                 variant_summary.append({"variant":name,"coin":coin,**calc_stats(closed),
                     "expired":len(expired),"unresolved":len(opened),"open_mark_R":sum(x.get("unrealized_R",0) for x in opened),**meta})
@@ -359,6 +363,7 @@ async def main():
         "- Existing backtest loop advances to exit candle index + 16: its cooldown starts after close.",
         "- Variant A uses a 16-candle pause from signal candle; it does not block overlap while outside cooldown.",
         "- Variant B uses next-open entry, one ACTIVE signal per coin, and the live 15m entry-window expiry: if the first full 15m candle touches neither SL nor TP, mark EXPIRED (not a trade).",
+        "- Variant B resolves a dual-hit 15m candle exactly like live strategy.py: SL first; the separate M1 audit records the actual minute chronology but does not alter B.",
         "- Variant B applies 16 bars of cooldown only after SL/TP closure. Live SQL cooldown excludes EXPIRED rows (no result_r), so an expired setup does not start the 4h cooldown.",
         f"- Manual M1 replay: {sum(x.get('manual_status')=='MATCH' for x in manual_review)}/{len(manual_review)} matched; {sum(x.get('direction')=='SHORT' for x in manual_review)} SHORT.",
         f"- Dual-hit 15m candles audited with M1: {len(dual_hit_rows)} unique windows. See v11_m1_dual_hit_windows.csv.",
