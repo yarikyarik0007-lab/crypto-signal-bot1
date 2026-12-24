@@ -211,6 +211,51 @@ async def run_variant(session,coin,k,candidates,name,entry_mode,cooldown_from_si
     return closed,open_rows,expired_rows,{"candidate_count":len(candidates),"selected_after_cooldown":selected,
         "skipped":dict(skipped),"m1_windows_checked":len(m1_cache)}
 
+async def manual_m1_review(session,all_rows,k_by_coin):
+    pool=[x for x in all_rows if x.get("variant")=="A2_next_open_follow_cooldown_from_signal"]
+    shorts=sorted([x for x in pool if x["direction"]=="SHORT"],key=lambda x:x["signal_time_utc"])
+    longs=sorted([x for x in pool if x["direction"]=="LONG"],key=lambda x:x["signal_time_utc"])
+    sample=sorted(shorts[:8]+longs[:2],key=lambda x:x["signal_time_utc"]); reviewed=[]
+    for n,tr in enumerate(sample,1):
+        coin=tr["coin"]; candles=k_by_coin[coin]; by_time={c["t"]:idx for idx,c in enumerate(candles)}
+        ei=by_time.get(int(dt.datetime.fromisoformat(tr["entry_time_utc"]).timestamp()*1000))
+        exit_i=by_time.get(int(dt.datetime.fromisoformat(tr["exit_time_utc"]).timestamp()*1000))
+        issue=None; first=None; bars=0; minutes=0; cache={}
+        if ei is None or exit_i is None: issue="MISSING_15M_REFERENCE"
+        else:
+            for j in range(ei,exit_i+1):
+                m1,mstatus=await fetch_m1_resolution(session,coin,candles[j],tr["sl"],tr["tp"],tr["direction"],cache); bars+=1
+                if mstatus=="M1_INCOMPLETE": issue="M1_INCOMPLETE"; break
+                minutes+=15
+                if m1 is not None:
+                    for minute in sorted(cache[(coin,candles[j]["t"])],key=lambda x:x["t"]):
+                        reason,price=hit_one(tr["direction"],tr["sl"],tr["tp"],minute)
+                        if reason: first=(j,minute["t"],reason,float(price)); break
+                    if first: break
+            if issue is None and first is None: issue="NO_M1_TOUCH_BEFORE_RECORDED_EXIT"
+        if first:
+            j,minute_ms,reason,price=first
+            matched=(j==exit_i and reason==tr["exit_reason"] and abs(price-float(tr["exit_price"]))<=max(1e-8,abs(price)*1e-8))
+            reviewed.append({"sample":n,"coin":coin,"direction":tr["direction"],"signal_time_utc":tr["signal_time_utc"],"entry_time_utc":tr["entry_time_utc"],"recorded_exit_time_utc":tr["exit_time_utc"],"recorded_exit_reason":tr["exit_reason"],"recorded_exit_price":tr["exit_price"],"m1_first_touch_time_utc":utc(minute_ms),"m1_first_touch_reason":reason,"m1_first_touch_price":price,"m15_bars_checked":bars,"m1_minutes_checked":minutes,"manual_status":"MATCH" if matched else "MISMATCH"})
+        else: reviewed.append({"sample":n,"coin":coin,"direction":tr["direction"],"signal_time_utc":tr["signal_time_utc"],"recorded_exit_reason":tr["exit_reason"],"m15_bars_checked":bars,"m1_minutes_checked":minutes,"manual_status":issue or "UNVERIFIED"})
+    return reviewed
+
+async def audit_all_dual_hit_windows(session,all_rows,k_by_coin):
+    events={}
+    for tr in all_rows:
+        if tr.get("variant") not in ("A1_signal_close_follow_cooldown_from_signal","A2_next_open_follow_cooldown_from_signal","B_next_open_bot_expiry_one_active_cooldown_after_sl_tp"): continue
+        candles=k_by_coin[tr["coin"]]
+        for j in range(tr["entry_i"],tr["exit_i"]+1):
+            c=candles[j]; d=tr["direction"]; dual=(c["l"]<=tr["sl"] and c["h"]>=tr["tp"]) if d=="LONG" else (c["h"]>=tr["sl"] and c["l"]<=tr["tp"])
+            if dual: events[(tr["coin"],c["t"],d,round(float(tr["sl"]),12),round(float(tr["tp"]),12))]=(tr,c)
+    out=[]
+    for n,((coin,t,d,sl,tp),(tr,c)) in enumerate(sorted(events.items(),key=lambda z:z[0][1]),1):
+        cache={}; result,status=await fetch_m1_resolution(session,coin,c,sl,tp,d,cache); rows=cache.get((coin,t),[]); first=None
+        for minute in sorted(rows,key=lambda x:x["t"]):
+            reason,price=hit_one(d,sl,tp,minute)
+            if reason: first=(utc(minute["t"]),reason,price); break
+        out.append({"event":n,"coin":coin,"direction":d,"candle_time_utc":utc(t),"stop":sl,"target":tp,"m1_status":status,"first_touch_time_utc":first[0] if first else None,"first_touch_reason":first[1] if first else None,"first_touch_price":first[2] if first else None,"m1_candles_received":len(rows)})
+    return out
 def calc_stats(rows):
     n=len(rows); wins=sum(x["net_R"]>0 for x in rows)
     gp=sum(max(0,x["gross_R"]) for x in rows); gl=abs(sum(min(0,x["gross_R"]) for x in rows))
@@ -228,12 +273,12 @@ def write_csv(path,rows):
 
 async def main():
     strategy.apply(vars(bot))
-    all_candidates=[]; all_closed=[]; all_open=[]; all_expired=[]; quality=[]; candidate_summary=[]; stop_rows=[]; variant_summary=[]; manual_review=[]
+    all_candidates=[]; all_closed=[]; all_open=[]; all_expired=[]; quality=[]; candidate_summary=[]; stop_rows=[]; variant_summary=[]; manual_review=[]; candles_by_coin={}; dual_hit_rows=[]
     async with aiohttp.ClientSession() as session:
         bot._SESSION=session
         for coin in COINS:
             raw,fetch_meta=await fetch_15m(session,coin)
-            k,q=clean_data(raw); q.update(fetch_meta); q["coin"]=coin; quality.append(q)
+            k,q=clean_data(raw); candles_by_coin[coin]=k; q.update(fetch_meta); q["coin"]=coin; quality.append(q)
             candidates,rejects=make_candidates(k)
             for x in candidates: x["coin"]=coin
             all_candidates.extend([{"coin":coin,"signal_time_utc":x["signal_time"],"direction":x["direction"],
@@ -253,6 +298,9 @@ async def main():
                 variant_summary.append({"variant":name,"coin":coin,**calc_stats(closed),
                     "expired":len(expired),"unresolved":len(opened),"open_mark_R":sum(x.get("unrealized_R",0) for x in opened),**meta})
             print(f"{coin}: closed 15m={len(k)} candidates={len(candidates)} gaps={q['gap_count']} missing={q['missing_bars']}")
+    async with aiohttp.ClientSession() as review_session:
+        manual_review=await manual_m1_review(review_session,all_closed,candles_by_coin)
+        dual_hit_rows=await audit_all_dual_hit_windows(review_session,all_closed,candles_by_coin)
     total=[]
     for name in ["A1_signal_close_follow_cooldown_from_signal","A2_next_open_follow_cooldown_from_signal","B_next_open_bot_expiry_one_active_cooldown_after_sl_tp"]:
         t=[x for x in all_closed if x["variant"]==name]; o=[x for x in all_open if x["variant"]==name]; e=[x for x in all_expired if x["variant"]==name]
@@ -260,6 +308,8 @@ async def main():
     write_csv(OUT/"v11_all_candidates.csv",all_candidates)
     write_csv(OUT/"v11_closed_trades.csv",all_closed)
     write_csv(OUT/"v11_expired_signals.csv",all_expired)
+    write_csv(OUT/"v11_manual_m1_review_10.csv",manual_review)
+    write_csv(OUT/"v11_m1_dual_hit_windows.csv",dual_hit_rows)
     write_csv(OUT/"v11_unresolved.csv",all_open)
     write_csv(OUT/"v11_stop_observations.csv",stop_rows)
     (OUT/"v11_data_quality.json").write_text(json.dumps(quality,ensure_ascii=False,indent=2))
