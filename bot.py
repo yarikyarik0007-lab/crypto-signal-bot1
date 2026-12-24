@@ -13,6 +13,7 @@ import asyncpg
 from aiogram import Bot, Dispatcher, Router, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, ForceReply, BufferedInputFile
 from aiogram.utils.keyboard import InlineKeyboardBuilder
@@ -3609,7 +3610,12 @@ async def cb_refresh(callback: CallbackQuery):
     await callback.answer("Обновляю данные с BingX…")
     await refresh_all_market_data()
     states = get_all_states()
-    await callback.message.edit_text(render_main_menu(states), reply_markup=main_menu_keyboard(states))
+    try:
+        await callback.message.edit_text(render_main_menu(states), reply_markup=main_menu_keyboard(states))
+    except TelegramBadRequest as exc:
+        # Telegram returns "message is not modified" when refresh produces identical output.
+        if "message is not modified" not in str(exc).lower():
+            raise
 
 
 @router.callback_query(F.data == "legend")
