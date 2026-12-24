@@ -5,10 +5,8 @@ All signal features use completed candles only; pivots are confirmed with right 
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 from math import isfinite
 from statistics import median
-from typing import Iterable
 
 FIB_RATIOS = (0.5, 0.618, 0.786)
 
@@ -117,13 +115,19 @@ def analyze_setup(m15, h1, h4, m1=None, *, min_zone_strength=55,
             return None
     s = m15[-1]
     price = float(s["c"])
+    closes1 = [float(c["c"]) for c in h1]
     closes4 = [float(c["c"]) for c in h4]
-    fast, slow = _ema(closes4, 20), _ema(closes4, 50)
-    if fast is None or slow is None:
+    fast1, slow1 = _ema(closes1, 20), _ema(closes1, 50)
+    fast4, slow4 = _ema(closes4, 20), _ema(closes4, 50)
+    if None in (fast1, slow1, fast4, slow4):
         return None
-    if fast > slow and closes4[-1] > slow:
+    h1_up = fast1 > slow1 and closes1[-1] > slow1
+    h1_down = fast1 < slow1 and closes1[-1] < slow1
+    h4_up = fast4 > slow4 and closes4[-1] > slow4
+    h4_down = fast4 < slow4 and closes4[-1] < slow4
+    if h1_up and h4_up:
         direction, side = "LONG", "support"
-    elif fast < slow and closes4[-1] < slow:
+    elif h1_down and h4_down:
         direction, side = "SHORT", "resistance"
     else:
         return None
@@ -179,6 +183,7 @@ def analyze_setup(m15, h1, h4, m1=None, *, min_zone_strength=55,
         "tp_price": take, "rr": rr, "entry_mode": entry_mode,
         "zone": zone, "fib": fib_match, "fib_distance_pct": fib_distance * 100,
         "volume_ratio": volume_ratio, "atr": atr,
+        "trend_h1": "UP" if direction == "LONG" else "DOWN",
         "trend_h4": "UP" if direction == "LONG" else "DOWN",
     }
 
