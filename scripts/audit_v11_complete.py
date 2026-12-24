@@ -157,7 +157,11 @@ async def resolve(session,coin,k,cand,entry_mode,m1_cache,expire_after_first_bar
             if expire_after_first_bar and j==ei:
                 return {"status":"EXPIRED","coin":coin,"direction":d,"signal_i":i,"entry_i":ei,
                     "entry":entry,"sl":sl,"tp":tp,"exit_i":j,"exit_price":float(c["c"]),
-                    "expiry_reason":"ENTRY_WINDOW_EXPIRED","holding_bars":1,
+                    "expiry_reason":"ENTRY_WINDOW_EXPIRED","exit_reason":"ENTRY_WINDOW_EXPIRED","holding_bars":1,
+                    "gross_R":(float(c["c"])-entry)*sign/risk,
+                    "fees_R":FEE*entry/risk,
+                    "net_R":round((float(c["c"])-entry)*sign/risk-FEE*entry/risk,2),
+                    "stop_pct":abs(entry-sl)/entry*100,"stop_atr":abs(entry-sl)/(cand["atr"] or 1e-30),
                     "signal_stop_pct":cand["stop_pct"],"signal_stop_atr":cand["stop_atr"],
                     "atr":cand["atr"]}, "EXPIRED"
             continue
@@ -219,9 +223,9 @@ async def manual_m1_review(session,all_rows,k_by_coin):
     pool=[x for x in all_rows if x.get("variant")=="A2_next_open_follow_cooldown_from_signal"]
     shorts=sorted([x for x in pool if x["direction"]=="SHORT"],key=lambda x:x["signal_time_utc"])
     longs=sorted([x for x in pool if x["direction"]=="LONG"],key=lambda x:x["signal_time_utc"])
-    sample=sorted(shorts[:8]+longs[:2],key=lambda x:x["signal_time_utc"])+sorted(shorts[8:]+longs[2:],key=lambda x:x["signal_time_utc"]); reviewed=[]; verified=0
+    sample=shorts[:8]+longs[:2]
+    reviewed=[]
     for n,tr in enumerate(sample,1):
-        if verified>=10: break
         coin=tr["coin"]; candles=k_by_coin[coin]; by_time={c["t"]:idx for idx,c in enumerate(candles)}
         ei=by_time.get(int(dt.datetime.fromisoformat(tr["entry_time_utc"]).timestamp()*1000))
         exit_i=by_time.get(int(dt.datetime.fromisoformat(tr["exit_time_utc"]).timestamp()*1000))
@@ -242,7 +246,6 @@ async def manual_m1_review(session,all_rows,k_by_coin):
             j,minute_ms,reason,price=first
             matched=(j==exit_i and reason==tr["exit_reason"] and abs(price-float(tr["exit_price"]))<=max(1e-8,abs(price)*1e-8))
             reviewed.append({"sample":n,"coin":coin,"direction":tr["direction"],"signal_time_utc":tr["signal_time_utc"],"entry_time_utc":tr["entry_time_utc"],"recorded_exit_time_utc":tr["exit_time_utc"],"recorded_exit_reason":tr["exit_reason"],"recorded_exit_price":tr["exit_price"],"m1_first_touch_time_utc":utc(minute_ms),"m1_first_touch_reason":reason,"m1_first_touch_price":price,"m15_bars_checked":bars,"m1_minutes_checked":minutes,"manual_status":"MATCH" if matched else "MISMATCH"})
-            if matched: verified+=1
         else: reviewed.append({"sample":n,"coin":coin,"direction":tr["direction"],"signal_time_utc":tr["signal_time_utc"],"recorded_exit_reason":tr["exit_reason"],"m15_bars_checked":bars,"m1_minutes_checked":minutes,"manual_status":issue or "UNVERIFIED"})
     return reviewed
 
@@ -316,13 +319,29 @@ async def main():
     total=[]
     for name in ["A1_signal_close_follow_cooldown_from_signal","A2_next_open_follow_cooldown_from_signal","B_next_open_bot_expiry_one_active_cooldown_after_sl_tp"]:
         t=[x for x in all_closed if x["variant"]==name]; o=[x for x in all_open if x["variant"]==name]; e=[x for x in all_expired if x["variant"]==name]
-        total.append({"variant":name,**calc_stats(t),"expired":len(e),"unresolved":len(o),"open_mark_R":sum(x.get("unrealized_R",0) for x in o)})
+        combined=t+e if name.startswith("B_") else t
+        total.append({"variant":name,**calc_stats(combined),"sl_tp_closed":len(t),"expired":len(e),"unresolved":len(o),"open_mark_R":sum(x.get("unrealized_R",0) for x in o)})
     write_csv(OUT/"v11_all_candidates.csv",all_candidates)
     write_csv(OUT/"v11_closed_trades.csv",all_closed)
     write_csv(OUT/"v11_expired_signals.csv",all_expired)
     write_csv(OUT/"v11_manual_m1_review_10.csv",manual_review)
     write_csv(OUT/"v11_m1_dual_hit_windows.csv",dual_hit_rows)
     write_csv(OUT/"v11_entry_gap_audit.csv",entry_gap_rows)
+    # Pair A1/A2 by exact candidate and expose both actual entries and targets.
+    a1=[x for x in all_closed if x.get("variant")=="A1_signal_close_follow_cooldown_from_signal"]
+    a2=[x for x in all_closed if x.get("variant")=="A2_next_open_follow_cooldown_from_signal"]
+    a2_by={(x["coin"],x["direction"],x["signal_time_utc"]):x for x in a2}
+    comparisons=[]
+    for x in a1:
+        y=a2_by.get((x["coin"],x["direction"],x["signal_time_utc"]))
+        if y:
+            comparisons.append({"coin":x["coin"],"direction":x["direction"],"signal_time_utc":x["signal_time_utc"],
+                "A1_entry":x["entry_price"],"A2_next_open_entry":y["entry_price"],
+                "entry_delta":y["entry_price"]-x["entry_price"],
+                "entry_delta_pct":(y["entry_price"]-x["entry_price"])/x["entry_price"]*100,
+                "A1_TP":x["take_profit"],"A2_TP":y["take_profit"],
+                "A1_SL":x["stop_loss"],"A2_SL":y["stop_loss"]})
+    write_csv(OUT/"v11_A1_A2_trade_comparison.csv",comparisons)
     write_csv(OUT/"v11_unresolved.csv",all_open)
     write_csv(OUT/"v11_stop_observations.csv",stop_rows)
     (OUT/"v11_data_quality.json").write_text(json.dumps(quality,ensure_ascii=False,indent=2))
@@ -342,11 +361,11 @@ async def main():
         "Only complete, aligned 15m candles are evaluated; any candidate window must contain 400 consecutive candles.",
         "M1 is fetched for every dual-hit 15m candle and for an independent 10-trade sample (8 SHORT, 2 LONG). Incomplete M1 windows are flagged, not guessed.","",
         "## Variant comparison","",
-        "| Variant | Closed | Expired | Unresolved | WR | PF gross | PF net | Gross R | Fees R | Net R | Open mark R |",
+        "| Variant | SL/TP closed | Expired | Unresolved | WR incl. expiry | PF gross | PF net | Gross R | Fees R | Net R | Open mark R |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for x in total:
         f=lambda v:"n/a" if v is None else f"{v:.3f}"
-        lines.append(f"| {x['variant']} | {x['closed']} | {x['expired']} | {x['unresolved']} | {x['wr_pct']:.1f}% | {f(x['pf_gross'])} | {f(x['pf_net'])} | {x['gross_R']:+.2f} | {x['fees_R']:+.2f} | {x['net_R']:+.2f} | {x['open_mark_R']:+.2f} |")
+        lines.append(f"| {x['variant']} | {x['sl_tp_closed']} | {x['expired']} | {x['unresolved']} | {x['wr_pct']:.1f}% | {f(x['pf_gross'])} | {f(x['pf_net'])} | {x['gross_R']:+.2f} | {x['fees_R']:+.2f} | {x['net_R']:+.2f} | {x['open_mark_R']:+.2f} |")
     lines += ["","## Candidates by coin","",
         "| Coin | Candidates | Rejected <85 | Not ready | Evaluate rejected |","|---|---:|---:|---:|---:|"]
     for x in candidate_summary:
@@ -364,10 +383,12 @@ async def main():
         "## Cooldown semantics",
         "- Existing backtest loop advances to exit candle index + 16: its cooldown starts after close.",
         "- Variant A uses a 16-candle pause from signal candle; it does not block overlap while outside cooldown.",
-        "- Variant B uses next-open entry, one ACTIVE signal per coin, and the live 15m entry-window expiry: if the first full 15m candle touches neither SL nor TP, mark EXPIRED (not a trade).",
+        "- bot.py + strategy.py expire a live signal after 15 minutes: only the first full 15m candle is eligible; if it touches neither SL nor TP, status becomes EXPIRED / ENTRY_WINDOW_EXPIRED. Live DB stores no result_r or exit_price for EXPIRED.",
+        "- For audit Variant B only, EXPIRED is valued at the close of that first full 15m candle; gross R is directional close-to-entry movement divided by risk, fees_R = FEE * entry / risk, net_R = gross_R - fees_R. Expired outcomes are included in B WR/PF/R, but counted separately.",
+        "- A1/A2 per-candidate entry and TP comparison is in v11_A1_A2_trade_comparison.csv; gap distribution is in v11_entry_gap_audit.csv.",
         "- Variant B resolves a dual-hit 15m candle exactly like live strategy.py: SL first; the separate M1 audit records the actual minute chronology but does not alter B.",
         "- Variant B applies 16 bars of cooldown only after SL/TP closure. Live SQL cooldown excludes EXPIRED rows (no result_r), so an expired setup does not start the 4h cooldown.",
-        f"- Manual M1 replay: {sum(x.get('manual_status')=='MATCH' for x in manual_review)}/{len(manual_review)} matched; {sum(x.get('direction')=='SHORT' for x in manual_review)} SHORT.",
+        f"- Manual M1 replay: exactly {len(manual_review)} trades sampled (8 SHORT, 2 LONG); {sum(x.get('manual_status')=='MATCH' for x in manual_review)} matched. See v11_manual_m1_review_10.csv.",
         f"- Dual-hit 15m candles audited with M1: {len(dual_hit_rows)} unique windows. See v11_m1_dual_hit_windows.csv.",
         "## Costs and metrics",
         "- Costs use active code FEE=0.0012 times entry/risk in R; net R rounded to 2 decimals per trade.",
