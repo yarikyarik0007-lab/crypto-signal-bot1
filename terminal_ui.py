@@ -38,57 +38,31 @@ def _change(value):
 
 def render_terminal_home(states: dict) -> str:
     values = list(states.values())
-    active = [s for s in values if s.get("status") in ("LONG", "SHORT")]
-    waiting = [s for s in values if s.get("status") == "WAIT"]
-    zones = [s for s in values if s.get("status") == "INTEREST_ZONE"]
-    watch = [s for s in values if s.get("status") == "WATCH"]
     online = sum(bool(s.get("ok")) for s in values)
-
-    groups = [
-        ("🟢", "СИГНАЛ LONG", ("LONG",)),
-        ("🔴", "СИГНАЛ SHORT", ("SHORT",)),
-        ("🟡", "ЖДЁМ / НАБЛЮДЕНИЕ", ("WAIT", "WATCH")),
-        ("🔵", "ЗОНА ИНТЕРЕСА", ("INTEREST_ZONE",)),
-        ("⚪", "ПУСТО", ("NONE",)),
-    ]
-    lines = [
+    active = sum(s.get("status") in ("LONG", "SHORT") for s in values)
+    waiting = sum(s.get("status") in ("WAIT", "WATCH", "INTEREST_ZONE") for s in values)
+    return "\\n".join([
         "✦ <b>CRYPTO DESK</b>",
-        f"Аналитика BingX · режим: только сигналы",
-        f"Данные рынка: {online}/{len(values)} монет",
+        f"BingX · {online}/{len(values)} рынков доступны",
+        f"Сигналы: <b>{active}</b> · Наблюдение: <b>{waiting}</b>",
         "",
-        f"Сетапы: <b>{len(active)}</b>  ·  Внимание: <b>{len(waiting) + len(zones) + len(watch)}</b>",
+        "🟢 LONG   🔴 SHORT   🟡 ожидание",
+        "🔵 зона интереса   ⚪ без сетапа",
         "",
-    ]
-    for emoji, label, statuses in groups:
-        coins = [s.get("coin", "—") for s in values if s.get("status") in statuses]
-        if coins:
-            lines.append(f"{emoji} <b>{label}</b>  " + " · ".join(coins))
-    lines += ["", "<i>Нажми монету или открой нужный раздел.</i>"]
-    return "\n".join(lines)
-
+        "<i>Выбери монету ниже.</i>",
+    ])
 
 def terminal_home_keyboard(states: dict) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
+    for coin, state in states.items():
+        status = state.get("status", "NONE")
+        builder.button(text=f"{STATUS.get(status, '⚪')} {coin}", callback_data=f"coin:{coin}:1h")
+    builder.adjust(3)
     builder.row(
-        InlineKeyboardButton(text="🔵 Рынок", callback_data="market"),
-        InlineKeyboardButton(text="🟢 Сигналы", callback_data="signals"),
-    )
-    builder.row(
-        InlineKeyboardButton(text="🔴 Риск", callback_data="risk"),
-        InlineKeyboardButton(text="🟡 Журнал", callback_data="journal"),
-    )
-    builder.row(
-        InlineKeyboardButton(text="🟡 Статистика", callback_data="analytics"),
-        InlineKeyboardButton(text="⚙️ Настройки", callback_data="settings"),
-    )
-    builder.row(
-        InlineKeyboardButton(text="🔵 Монеты", callback_data="coins"),
         InlineKeyboardButton(text="🔄 Обновить", callback_data="refresh"),
+        InlineKeyboardButton(text="☰ Разделы", callback_data="more"),
     )
-    builder.row(InlineKeyboardButton(text="☰ Ещё разделы", callback_data="more"))
-    builder.row(InlineKeyboardButton(text="ℹ️ Памятка", callback_data="legend"))
     return builder.as_markup()
-
 
 def render_market(states: dict) -> str:
     groups = [
@@ -132,35 +106,42 @@ def market_keyboard(states: dict) -> InlineKeyboardMarkup:
 def section_keyboard(back="back") -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="🔵 Рынок", callback_data="market"),
         InlineKeyboardButton(text="🟢 Сигналы", callback_data="signals"),
+        InlineKeyboardButton(text="📊 Статистика", callback_data="analytics"),
     )
     builder.row(
-        InlineKeyboardButton(text="🔴 Риск", callback_data="risk"),
-        InlineKeyboardButton(text="🟡 Журнал", callback_data="journal"),
+        InlineKeyboardButton(text="🧾 Журнал", callback_data="journal"),
+        InlineKeyboardButton(text="🛡 Риск", callback_data="risk"),
     )
     builder.row(
-        InlineKeyboardButton(text="🟡 Статистика", callback_data="analytics"),
+        InlineKeyboardButton(text="🌐 Рынок", callback_data="market"),
         InlineKeyboardButton(text="⚙️ Настройки", callback_data="settings"),
     )
-    builder.row(InlineKeyboardButton(text="🏠 Терминал", callback_data=back))
+    builder.row(InlineKeyboardButton(text="🏠 Монеты", callback_data=back))
     return builder.as_markup()
-
 
 def render_coin_overview(state: dict) -> str:
     coin = state.get("coin", "—")
     status = state.get("status", "NONE")
+    interval = state.get("interval", "1h")
     if not state.get("ok"):
-        return f"🪙 <b>{coin}</b> · {STATUS.get(status, '⚪')}\n\n⏳ Данные BingX недоступны. Обнови."
-    return "\n".join([
-        f"🪙 <b>{coin}</b> · {STATUS.get(status, '⚪')} <b>{STATUS_LABEL.get(status, 'Нет статуса')}</b>",
-        "",
-        f"💰 <b>{_price(state.get('price'))}</b>  ·  24ч <b>{_change(state.get('change_24h'))}</b>",
-        f"Тренд: <b>{state.get('trend') or 'н/д'}</b>",
-        "",
-        "Статус — стадия сетапа, не команду на вход.",
-    ])
-
+        return f"🪙 <b>{coin}</b> · {STATUS.get(status, '⚪')}\\n\\nДанные BingX временно недоступны."
+    rsi = state.get("rsi")
+    rsi_text = f"{float(rsi):.0f}" if rsi is not None else "н/д"
+    lines = [
+        f"🪙 <b>{coin}/USDT</b> · {STATUS.get(status, '⚪')} <b>{STATUS_LABEL.get(status, 'Нет статуса')}</b>",
+        f"⏱ {interval} · 💰 <b>{_price(state.get('price'))}</b>",
+        f"24ч: <b>{_change(state.get('change_24h'))}</b> · Тренд: <b>{state.get('trend') or 'н/д'}</b>",
+        f"RSI: <b>{rsi_text}</b> · Объём: <b>{state.get('volume_desc') or 'н/д'}</b>",
+    ]
+    if state.get("active_signal"):
+        lines.extend([
+            "",
+            f"Вход: <code>{_price(state.get('signal_entry'))}</code>",
+            f"Стоп: <code>{_price(state.get('signal_sl'))}</code>",
+            f"Цель: <code>{_price(state.get('signal_tp'))}</code>",
+        ])
+    return "\\n".join(lines)
 
 def render_technical_details(state: dict) -> str:
     coin = state.get("coin", "—")
