@@ -414,8 +414,9 @@ async def fetch_coin_data(coin: str, interval: str = "4h") -> dict:
 
     price = closes[-1] if closes else None
     change_24h = None
-    if len(closes) >= 7 and closes[-7]:
-        change_24h = round((closes[-1] - closes[-7]) / closes[-7] * 100, 2)
+    bars_24h = {"15m": 96, "1h": 24, "4h": 6}[interval]
+    if len(closes) > bars_24h and closes[-bars_24h-1]:
+        change_24h = round((closes[-1] - closes[-bars_24h-1]) / closes[-bars_24h-1] * 100, 2)
 
     trend = "Недостаточно данных"
     sma20, sma50 = _sma(closes, 20), _sma(closes, 50)
@@ -3652,7 +3653,11 @@ async def cb_coin_card(callback: CallbackQuery):
         await callback.answer("Монета не найдена.", show_alert=True)
         return
     await callback.answer("Обновляю рынок…")
+    previous = _MARKET_CACHE.get(coin, {})
     state = await fetch_coin_data(coin, interval)
+    for key in ("status", "active_signal", "signal_entry", "signal_sl", "signal_tp", "score"):
+        if key in previous:
+            state[key] = previous[key]
     _MARKET_CACHE[coin] = state
     await callback.message.edit_text(render_coin_card(state), reply_markup=coin_card_keyboard(coin, interval))
 
