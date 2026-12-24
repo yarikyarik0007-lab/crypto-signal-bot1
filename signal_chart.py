@@ -1,6 +1,8 @@
-"""Compact TradingView-inspired candlestick chart renderer for Telegram signal posts.
+"""Compact automatic technical chart renderer for Telegram signal posts.
 
-This is an original chart generated from BingX candle data, not a TradingView screenshot.
+Uses closed BingX OHLCV candles only. The image is an original chart, not a
+TradingView screenshot. Automatically overlays S/R zones, Fibonacci,
+EMA20/50, volume, RSI and the signal's entry/SL/TP levels.
 """
 from __future__ import annotations
 
@@ -12,8 +14,51 @@ from PIL import Image, ImageDraw, ImageFont
 from risk_manager import calculate_reward_targets
 
 
-WIDTH, HEIGHT = 1200, 720
-LEFT, RIGHT, TOP, BOTTOM = 72, 1080, 72, 500
+WIDTH, HEIGHT = 1200, 760
+LEFT, RIGHT, TOP, BOTTOM = 72, 1080, 88, 500
+
+
+def _ema(values: list[float], period: int) -> list[float | None]:
+    result: list[float | None] = [None] * len(values)
+    if len(values) < period:
+        return result
+    value = sum(values[:period]) / period
+    result[period - 1] = value
+    multiplier = 2 / (period + 1)
+    for index in range(period, len(values)):
+        value = (values[index] - value) * multiplier + value
+        result[index] = value
+    return result
+
+
+def _pivot_levels(candles: list[tuple[float, float, float, float, float]]) -> tuple[list[float], list[float]]:
+    supports: list[float] = []
+    resistances: list[float] = []
+    # Confirmed local extrema from the closed-candle window.
+    for index in range(2, len(candles) - 2):
+        high = candles[index][1]
+        low = candles[index][2]
+        window = candles[index - 2:index + 3]
+        if high >= max(item[1] for item in window):
+            resistances.append(high)
+        if low <= min(item[2] for item in window):
+            supports.append(low)
+
+    def cluster(values: list[float]) -> list[float]:
+        if not values:
+            return []
+        values = sorted(values)
+        groups: list[list[float]] = [[values[0]]]
+        for value in values[1:]:
+            if abs(value - groups[-1][-1]) / max(value, 1e-12) <= 0.003:
+                groups[-1].append(value)
+            else:
+                groups.append([value])
+        return sorted((sum(group) / len(group) for group in groups),
+                      key=lambda value: len([x for x in values if abs(x - value) / max(value, 1e-12) <= 0.003]),
+                      reverse=True)[:3]
+
+    return cluster(supports), cluster(resistances)
 
 
 def render_signal_chart(
@@ -23,11 +68,18 @@ def render_signal_chart(
     entry: float,
     stop: float,
 ) -> bytes:
-    """Render a PNG with candles, volume, entry, stop and 1R/2R/3R targets."""
-    if len(candles) < 10:
-        raise ValueError("At least 10 candles are required")
+    """Render a PNG with automatic S/R, Fibonacci, EMA, volume, RSI and trade levels."""
+    if len(candles) < 20:
+        raise ValueError("At least 20 candles are required")
     direction = str(direction).upper()
-    targets = calculate_reward_targets(direction, entry, stop)
+    if direction not in ("LONG", "SHORT"):
+        raise ValueError("direction must be LONG or SHORT")
+    entry, stop = float(entry), float(stop)
+    if not all(math.isfinite(value) and value > 0 for value in (entry, stop)):
+        raise ValueError("Entry and stop must be finite positive prices")
+    if (direction == "LONG" and stop >= entry) or (direction == "SHORT" and stop <= entry):
+        raise ValueError("Stop is on the wrong side of entry")
+
     clean = []
     for candle in candles[-80:]:
         try:
@@ -36,21 +88,40 @@ def render_signal_chart(
             raise ValueError("Invalid OHLCV candle") from exc
         if not all(math.isfinite(value) for value in values):
             raise ValueError("Candle values must be finite")
-        o, h, low, close, volume = values
-        if min(o, h, low, close) <= 0 or volume < 0 or low > min(o, close) or h < max(o, close):
+        o, high, low, close, volume = values
+        if min(o, high, low, close) <= 0 or volume < 0 or low > min(o, close) or high < max(o, close):
             raise ValueError("Invalid OHLCV candle geometry")
-        clean.append((o, h, low, close, volume))
-    if len(clean) < 10:
-        raise ValueError("At least 10 valid candles are required")
+        clean.append((o, high, low, close, volume))
+    if len(clean) < 20:
+        raise ValueError("At least 20 valid candles are required")
 
-    levels = [("STOP", float(stop), "#ef5350"),
-              ("ENTRY", float(entry), "#42a5f5")]
-    levels.extend((f"TP{i}", price, color) for i, (price, color) in enumerate(
+    closes = [c[3] for c in clean]
+    highs = [c[1] for c in clean]
+    lows = [c[2] for c in clean]
+    ema20, ema50 = _ema(closes, 20), _ema(closes, 50)
+    supports, resistances = _pivot_levels(clean)
+
+    swing_high, swing_low = max(highs), min(lows)
+    fib_range = swing_high - swing_low
+    fibs = []
+    if fib_range > 0:
+        for ratio in (0.5, 0.618, 0.786):
+            fibs.append((ratio, swing_high - fib_range * ratio))
+
+    targets = calculate_reward_targets(direction, entry, stop)
+    trade_levels = [("STOP", stop, "#ef5350"), ("ENTRY", entry, "#42a5f5")]
+    trade_levels.extend((f"TP{i}", price, color) for i, (price, color) in enumerate(
         zip(targets, ("#26a69a", "#00c853", "#8bc34a")), start=1
     ))
-    low_price = min([c[2] for c in clean] + [v for _, v, _ in levels])
-    high_price = max([c[1] for c in clean] + [v for _, v, _ in levels])
-    padding = max((high_price - low_price) * 0.08, high_price * 0.001)
+
+    plotted_prices = [v for c in clean for v in (c[1], c[2])]
+    plotted_prices.extend(v for _, v, _ in trade_levels)
+    plotted_prices.extend(supports)
+    plotted_prices.extend(resistances)
+    plotted_prices.extend(v for _, v in fibs)
+    plotted_prices.extend(v for v in (ema20[-1], ema50[-1]) if v is not None)
+    low_price, high_price = min(plotted_prices), max(plotted_prices)
+    padding = max((high_price - low_price) * 0.09, high_price * 0.001)
     low_price -= padding
     high_price += padding
 
@@ -58,37 +129,49 @@ def render_signal_chart(
     draw = ImageDraw.Draw(image)
     font = ImageFont.load_default()
     small = ImageFont.load_default()
-    draw.text((LEFT, 24), f"BINGX  |  {str(coin).upper()}/USDT  |  15m  |  {direction}",
-              fill="#f2f5f7", font=font)
-    draw.text((LEFT, 46), "Original candle chart · not a TradingView screenshot",
-              fill="#9eacb8", font=small)
 
     def y_of(price: float) -> int:
         return int(BOTTOM - (price - low_price) / (high_price - low_price) * (BOTTOM - TOP))
 
+    draw.text((LEFT, 22), f"CRYPTO DESK  |  {str(coin).upper()}/USDT  |  15m  |  {direction}",
+              fill="#f2f5f7", font=font)
+    draw.text((LEFT, 44), "BingX closed candles · automatic S/R · Fibonacci · EMA20/50",
+              fill="#9eacb8", font=small)
+
+    # Horizontal price grid.
     for tick in range(6):
         y = TOP + tick * (BOTTOM - TOP) // 5
         price = high_price - tick * (high_price - low_price) / 5
         draw.line((LEFT, y, RIGHT, y), fill="#263642", width=1)
         draw.text((RIGHT + 10, y - 5), f"{price:.6g}", fill="#aebbc4", font=small)
 
-    # Target/entry/stop levels are computed from the original entry-stop distance.
-    for label, price, color in levels:
-        y = y_of(price)
-        draw.line((LEFT, y, RIGHT, y), fill=color, width=2)
-        draw.rounded_rectangle((RIGHT - 78, y - 11, RIGHT, y + 11), radius=4, fill=color)
-        draw.text((RIGHT - 72, y - 6), label, fill="#071016", font=small)
+    # Support/resistance zones: 0.3% band around clustered pivot prices.
+    for label, values, color in (
+        ("SUP", supports, "#174b43"),
+        ("RES", resistances, "#5b3035"),
+    ):
+        for index, price in enumerate(values, start=1):
+            half_width = price * 0.0015
+            y1, y2 = y_of(price + half_width), y_of(price - half_width)
+            draw.rectangle((LEFT, min(y1, y2), RIGHT, max(y1, y2)), fill=color)
+            draw.text((LEFT + 5, min(y1, y2) + 2), f"{label}{index}", fill="#e2e8ec", font=small)
 
+    # Fibonacci retracement guides.
+    for ratio, price in fibs:
+        y = y_of(price)
+        draw.line((LEFT, y, RIGHT, y), fill="#a78bfa", width=1)
+        draw.text((LEFT + 52, y - 10), f"FIB {ratio:.3f}", fill="#c4b5fd", font=small)
+
+    # Candles.
     plot_width = RIGHT - LEFT
     slot = plot_width / len(clean)
     body_width = max(3, int(slot * 0.58))
     max_volume = max(c[4] for c in clean) or 1
-    volume_top = 630
-    volume_bottom = 690
-    for index, (o, h, low, close, volume) in enumerate(clean):
+    volume_top, volume_bottom = 650, 710
+    for index, (o, high, low, close, volume) in enumerate(clean):
         x = int(LEFT + (index + 0.5) * slot)
         color = "#26a69a" if close >= o else "#ef5350"
-        draw.line((x, y_of(h), x, y_of(low)), fill=color, width=2)
+        draw.line((x, y_of(high), x, y_of(low)), fill=color, width=2)
         y_open, y_close = y_of(o), y_of(close)
         draw.rectangle((x - body_width // 2, min(y_open, y_close),
                         x + body_width // 2, max(y_open, y_close) + 1), fill=color)
@@ -96,14 +179,34 @@ def render_signal_chart(
         draw.rectangle((x - body_width // 2, volume_bottom - vh,
                         x + body_width // 2, volume_bottom), fill=color)
 
-    # Wilder RSI(14) sub-panel, aligned to the same candle slots.
-    rsi_top, rsi_bottom = 525, 600
+    # EMA overlays.
+    for series, color, label in ((ema20, "#fbbf24", "EMA20"), (ema50, "#38bdf8", "EMA50")):
+        previous = None
+        for index, value in enumerate(series):
+            if value is None:
+                continue
+            point = (int(LEFT + (index + 0.5) * slot), y_of(value))
+            if previous is not None:
+                draw.line((previous[0], previous[1], point[0], point[1]), fill=color, width=2)
+            previous = point
+        if series[-1] is not None:
+            draw.text((RIGHT - 120, TOP + (18 if label == "EMA20" else 34)),
+                      f"{label} {series[-1]:.6g}", fill=color, font=small)
+
+    # Entry, stop and target levels are drawn last to remain visible.
+    for label, price, color in trade_levels:
+        y = y_of(price)
+        draw.line((LEFT, y, RIGHT, y), fill=color, width=2)
+        draw.rounded_rectangle((RIGHT - 78, y - 11, RIGHT, y + 11), radius=4, fill=color)
+        draw.text((RIGHT - 72, y - 6), label, fill="#071016", font=small)
+
+    # RSI(14) panel.
+    rsi_top, rsi_bottom = 535, 615
     for level in (30, 50, 70):
         y = int(rsi_bottom - level / 100 * (rsi_bottom - rsi_top))
         draw.line((LEFT, y, RIGHT, y), fill="#263642", width=1)
         draw.text((RIGHT + 10, y - 5), str(level), fill="#9eacb8", font=small)
-    draw.text((LEFT, 505), "RSI 14", fill="#9eacb8", font=small)
-    closes = [c[3] for c in clean]
+    draw.text((LEFT, 516), "RSI 14", fill="#9eacb8", font=small)
     rsi_values: list[float | None] = [None] * len(closes)
     if len(closes) > 14:
         changes = [closes[index] - closes[index - 1] for index in range(1, len(closes))]
@@ -119,14 +222,19 @@ def render_signal_chart(
     for index, value in enumerate(rsi_values):
         if value is None:
             continue
-        x = int(LEFT + (index + 0.5) * slot)
-        y = int(rsi_bottom - value / 100 * (rsi_bottom - rsi_top))
+        point = (int(LEFT + (index + 0.5) * slot),
+                 int(rsi_bottom - value / 100 * (rsi_bottom - rsi_top)))
         if previous is not None:
-            draw.line((previous[0], previous[1], x, y), fill="#ab8cff", width=2)
-        previous = (x, y)
+            draw.line((previous[0], previous[1], point[0], point[1]), fill="#c4b5fd", width=2)
+        previous = point
 
-    draw.text((LEFT, 628), "VOLUME", fill="#9eacb8", font=small)
-    draw.text((LEFT, 695), f"Bars shown: {len(clean)}  |  Levels: 1R / 2R / 3R",
+    # Volume and compact live context.
+    volumes = [c[4] for c in clean]
+    average_volume = sum(volumes[-21:-1]) / min(20, len(volumes[-21:-1])) if len(volumes) > 1 else 0
+    volume_ratio = volumes[-1] / average_volume if average_volume else 0
+    draw.text((LEFT, 632), f"VOLUME  |  last / avg20: {volume_ratio:.2f}x",
+              fill="#9eacb8", font=small)
+    draw.text((LEFT, 720), "Automatic zones are technical references, not guaranteed support/resistance.",
               fill="#9eacb8", font=small)
 
     output = BytesIO()
