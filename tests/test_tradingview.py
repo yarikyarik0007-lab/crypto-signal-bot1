@@ -3,13 +3,13 @@ from tradingview import tradingview_chart_url
 
 def test_bingx_perpetual_link_opens_on_entry_timeframe():
     assert tradingview_chart_url("btc") == (
-        "https://www.tradingview.com/chart/?symbol=BINGX%3ABTCUSDT.P&interval=15"
+        "https://www.tradingview.com/chart/?symbol=BINGX:BTCUSDT.P&interval=15"
     )
 
 
 def test_bingx_spot_link():
     assert tradingview_chart_url("ETH", market="spot") == (
-        "https://www.tradingview.com/chart/?symbol=BINGX%3AETHUSDT&interval=15"
+        "https://www.tradingview.com/chart/?symbol=BINGX:ETHUSDT&interval=15"
     )
 
 
