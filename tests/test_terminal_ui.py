@@ -32,16 +32,15 @@ def test_home_dashboard_summarizes_market_states():
     text = render_terminal_home(sample_states())
     assert "\n" in text
     assert "CRYPTO DESK" in text
-    assert "Сетапы: <b>1</b>" in text
-    assert "Внимание: <b>1</b>" in text
-    assert "BTC" in text
+    assert "Сигналы: <b>1</b>" in text
+    assert "Наблюдение: <b>1</b>" in text
     assert "LONG" in text
+    assert "без сетапа" in text
 
 
 def test_home_keyboard_has_all_primary_sections():
     assert callbacks(terminal_home_keyboard(sample_states())) == {
-        "market", "signals", "risk", "journal", "analytics",
-        "settings", "coins", "refresh", "more", "legend", "upscale_info",
+        "coin:BTC:1h", "coin:ETH:1h", "coin:SOL:1h", "refresh", "more",
     }
 
 
@@ -68,7 +67,7 @@ def test_risk_and_settings_pages_are_transparent_about_configuration():
     risk_text = render_risk_page()
     settings_text = render_settings_page()
     assert "Размер позиции считается от стопа" in risk_text
-    assert "только Upscale Demo" in settings_text
+    assert "защищённый Upscale Demo" in settings_text
     assert "85/100+" in settings_text
 
 
@@ -77,7 +76,7 @@ def test_coin_overview_shows_status_price_and_signal_disclaimer():
     assert "BTC" in text
     assert "LONG" in text
     assert "$65,000.00" in text
-    assert "не команду на вход" in text
+    assert "не команда на вход" in text
 
 
 def test_technical_details_explain_indicators_without_forcing_an_entry():

@@ -31,36 +31,6 @@ def _ema(values: list[float], period: int) -> list[float | None]:
     return result
 
 
-def _pivot_levels(candles: list[tuple[float, float, float, float, float]]) -> tuple[list[float], list[float]]:
-    supports: list[float] = []
-    resistances: list[float] = []
-    # Confirmed local extrema from the closed-candle window.
-    for index in range(2, len(candles) - 2):
-        high = candles[index][1]
-        low = candles[index][2]
-        window = candles[index - 2:index + 3]
-        if high >= max(item[1] for item in window):
-            resistances.append(high)
-        if low <= min(item[2] for item in window):
-            supports.append(low)
-
-    def cluster(values: list[float]) -> list[float]:
-        if not values:
-            return []
-        values = sorted(values)
-        groups: list[list[float]] = [[values[0]]]
-        for value in values[1:]:
-            if abs(value - groups[-1][-1]) / max(value, 1e-12) <= 0.003:
-                groups[-1].append(value)
-            else:
-                groups.append([value])
-        return sorted((sum(group) / len(group) for group in groups),
-                      key=lambda value: len([x for x in values if abs(x - value) / max(value, 1e-12) <= 0.003]),
-                      reverse=True)[:3]
-
-    return cluster(supports), cluster(resistances)
-
-
 def render_signal_chart(
     candles: list[dict],
     coin: str,
@@ -96,17 +66,12 @@ def render_signal_chart(
         raise ValueError("At least 20 valid candles are required")
 
     closes = [c[3] for c in clean]
-    highs = [c[1] for c in clean]
-    lows = [c[2] for c in clean]
     ema20, ema50 = _ema(closes, 20), _ema(closes, 50)
-    supports, resistances = _pivot_levels(clean)
-
-    swing_high, swing_low = max(highs), min(lows)
-    fib_range = swing_high - swing_low
-    fibs = []
-    if fib_range > 0:
-        for ratio in (0.5, 0.618, 0.786):
-            fibs.append((ratio, swing_high - fib_range * ratio))
+    from support_zones import analyze_support_resistance
+    zone_data = analyze_support_resistance(candles[-240:], direction=direction, lookback=240)
+    supports = zone_data.get("supports", [])
+    resistances = zone_data.get("resistances", [])
+    fibs = [(item["ratio"], item["price"]) for item in zone_data.get("fib", [])]
 
     targets = calculate_reward_targets(direction, entry, stop)
     trade_levels = [("STOP", stop, "#ef5350"), ("ENTRY", entry, "#42a5f5")]
@@ -116,8 +81,8 @@ def render_signal_chart(
 
     plotted_prices = [v for c in clean for v in (c[1], c[2])]
     plotted_prices.extend(v for _, v, _ in trade_levels)
-    plotted_prices.extend(supports)
-    plotted_prices.extend(resistances)
+    plotted_prices.extend(z["center"] for z in supports)
+    plotted_prices.extend(z["center"] for z in resistances)
     plotted_prices.extend(v for _, v in fibs)
     plotted_prices.extend(v for v in (ema20[-1], ema50[-1]) if v is not None)
     low_price, high_price = min(plotted_prices), max(plotted_prices)
@@ -135,7 +100,7 @@ def render_signal_chart(
 
     draw.text((LEFT, 22), f"CRYPTO DESK  |  {str(coin).upper()}/USDT  |  15m  |  {direction}",
               fill="#f2f5f7", font=font)
-    draw.text((LEFT, 44), "BingX closed candles · automatic S/R · Fibonacci · EMA20/50",
+    draw.text((LEFT, 44), "BingX closed candles · multi-touch S/R · Fibonacci · EMA20/50",
               fill="#9eacb8", font=small)
 
     # Horizontal price grid.
@@ -146,15 +111,13 @@ def render_signal_chart(
         draw.text((RIGHT + 10, y - 5), f"{price:.6g}", fill="#aebbc4", font=small)
 
     # Support/resistance zones: 0.3% band around clustered pivot prices.
-    for label, values, color in (
-        ("SUP", supports, "#174b43"),
-        ("RES", resistances, "#5b3035"),
-    ):
-        for index, price in enumerate(values, start=1):
-            half_width = price * 0.0015
-            y1, y2 = y_of(price + half_width), y_of(price - half_width)
+    for label, values, color in (("SUP", supports, "#174b43"), ("RES", resistances, "#5b3035")):
+        for index, zone in enumerate(values, start=1):
+            y1, y2 = y_of(zone["upper"]), y_of(zone["lower"])
             draw.rectangle((LEFT, min(y1, y2), RIGHT, max(y1, y2)), fill=color)
-            draw.text((LEFT + 5, min(y1, y2) + 2), f"{label}{index}", fill="#e2e8ec", font=small)
+            draw.text((LEFT + 5, min(y1, y2) + 2),
+                      f"{label}{index} · S{zone['strength']} · {zone['touches']}x",
+                      fill="#e2e8ec", font=small)
 
     # Fibonacci retracement guides.
     for ratio, price in fibs:

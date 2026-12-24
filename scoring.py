@@ -99,7 +99,7 @@ def score_coin(k15, *, ema_last=None, rsi_fn=None, macd_fn=None, atr_fn=None):
     items = _empty_items()
     result = {
         "score": 0, "direction": None, "status": "NONE",
-        "items": items, "near_level": False, "level": None,
+        "items": items, "near_level": False, "level": None, "zone": None, "zones": {"supports": [], "resistances": [], "fib": []},
         "trend": None, "ready": False,
     }
     if not isinstance(k15, (list, tuple)) or len(k15) < 400:
@@ -156,40 +156,19 @@ def score_coin(k15, *, ema_last=None, rsi_fn=None, macd_fn=None, atr_fn=None):
     volume_ok = avg_volume > 0 and float(s["v"]) >= avg_volume * VOLUME_MULTIPLIER
     mark("volume", volume_ok, f"{float(s['v']) / avg_volume:.2f}×" if avg_volume > 0 else "средний объём недоступен")
 
-    high_idx = max(range(len(prev)), key=lambda i: prev[i]["h"])
-    low_idx = min(range(len(prev)), key=lambda i: prev[i]["l"])
-    top, bottom = float(prev[high_idx]["h"]), float(prev[low_idx]["l"])
-    levels = []
-    for i in range(2, len(prev) - 2):
-        segment = prev[i-2:i+3]
-        if prev[i]["h"] == max(c["h"] for c in segment):
-            levels.append(float(prev[i]["h"]))
-        if prev[i]["l"] == min(c["l"] for c in segment):
-            levels.append(float(prev[i]["l"]))
-    if (sign == 1 and low_idx < high_idx) or (sign == -1 and high_idx < low_idx):
-        base = top if sign == 1 else bottom
-        levels.extend(base - sign * (top - bottom) * ratio for ratio in (0.5, 0.618))
-
-    touch = float(s["l"] if sign == 1 else s["h"])
-    close = float(s["c"])
-    near = []
-    hit = []
-    for level in levels:
-        if level <= 0:
-            continue
-        distance = abs(touch - level) / level
-        if distance <= LEVEL_NEAR_PCT:
-            near.append((distance, level))
-        if ((touch - level) * sign <= level * 0.002
-                and (close - level) * sign > 0
-                and abs(touch - level) <= level * LEVEL_TOUCH_PCT):
-            hit.append(level)
-    result["near_level"] = bool(near)
-    selected = min(hit, key=lambda x: abs(touch - x)) if hit else (
-        min(near, key=lambda x: x[0])[1] if near else None
-    )
-    result["level"] = selected
-    mark("level", bool(hit), f"уровень {selected:.8g}" if selected else ("рядом нет" if not near else "рядом, но касание не подтверждено"))
+    from support_zones import analyze_support_resistance
+    zone_data = analyze_support_resistance(k15[-240:], direction=direction, lookback=240)
+    selected_zone = zone_data.get("selected")
+    hit = bool(selected_zone and zone_data.get("touched")
+               and int(selected_zone.get("strength", 0)) >= 55)
+    result["near_level"] = bool(selected_zone)
+    result["level"] = selected_zone.get("center") if selected_zone else None
+    result["zone"] = selected_zone
+    result["zones"] = {"supports": zone_data.get("supports", []),
+                       "resistances": zone_data.get("resistances", []),
+                       "fib": zone_data.get("fib", [])}
+    mark("level", hit, (f"зона {selected_zone['center']:.8g} · сила {selected_zone['strength']}/100 · касания {selected_zone['touches']}"
+                        if selected_zone else "сильная зона рядом не найдена"))
 
     closes = [float(c["c"]) for c in k15[-200:]]
     rsi_value = rsi_fn(closes) if rsi_fn else None
@@ -271,7 +250,7 @@ def apply(g):
             fresh = await original_fetch_coin(coin, interval)
             previous = g.get("_MARKET_CACHE", {}).get(coin, {})
             for key in ("score", "direction", "score_items", "near_level", "level",
-                        "trend_15m", "active_signal", "signal_entry", "signal_sl", "signal_tp"):
+                        "trend_15m", "zone", "zones", "active_signal", "signal_entry", "signal_sl", "signal_tp"):
                 if key in previous:
                     fresh[key] = previous[key]
             fresh["status"] = previous.get("status", fresh.get("status", "NONE"))
@@ -286,7 +265,7 @@ def apply(g):
             for coin, state in g.get("_MARKET_CACHE", {}).items():
                 previous = old.get(coin, {})
                 for key in ("score", "direction", "score_items", "near_level", "level",
-                            "trend_15m", "active_signal", "signal_entry", "signal_sl", "signal_tp"):
+                            "trend_15m", "zone", "zones", "active_signal", "signal_entry", "signal_sl", "signal_tp"):
                     if key in previous:
                         state[key] = previous[key]
                 if previous.get("status") in ("LONG", "SHORT"):
@@ -349,7 +328,6 @@ def apply(g):
                 g["InlineKeyboardButton"](text="ℹ️ Памятка", callback_data="legend"),
             )
             builder.row(
-                g["InlineKeyboardButton"](text="📰 Новости", callback_data="news"),
                 g["InlineKeyboardButton"](text="📊 Статистика", callback_data="stats"),
             )
             builder.row(g["InlineKeyboardButton"](text="🧪 Бэктест по всем монетам", callback_data="backtest_all"))
@@ -381,6 +359,17 @@ def apply(g):
             for item in state.get("score_items", []):
                 mark_icon = "✅" if item.get("passed") else "❌"
                 lines.append(f"{mark_icon} {item.get('title')}: {item.get('points')} б. — {item.get('detail', '')}")
+            zone = state.get("zone") or {}
+            if zone:
+                lines.extend([
+                    "",
+                    f"🧱 <b>Сильная зона {zone.get('side', 'уровня')}</b>",
+                    f"Диапазон: <code>{float(zone.get('lower', 0)):.8g} – {float(zone.get('upper', 0)):.8g}</code>",
+                    f"Сила: <b>{int(zone.get('strength', 0))}/100</b> · касаний: <b>{int(zone.get('touches', 0))}</b>",
+                ])
+                fibs = (state.get("zones") or {}).get("fib", [])
+                if fibs:
+                    lines.append("Fibonacci: " + " · ".join(f"{float(x['ratio']):.3f}: {float(x['price']):.8g}" for x in fibs))
             active = state.get("active_signal")
             if active:
                 lines.extend([
@@ -409,13 +398,13 @@ def apply(g):
                 "",
                 "🟢 <b>LONG</b> — сигнал сохранён в базе.",
                 "🔴 <b>SHORT</b> — сигнал сохранён в базе.",
-                "🟡 <b>WAIT</b> — 70–100 баллов, ждём полного сигнала.",
-                "🔵 <b>INTEREST_ZONE</b> — 50–69 баллов и цена рядом с уровнем.",
+                "🟡 <b>WAIT</b> — 85–100 баллов, ждём полного сигнала.",
+                "🔵 <b>INTEREST_ZONE</b> — 50–84 балла и цена рядом с уровнем.",
                 "👀 <b>WATCH</b> — 30–49 баллов, тренд есть, сетап не у уровня.",
                 "⚪ <b>NONE</b> — меньше 30 баллов или нет часового тренда.",
                 "",
                 "<b>Из чего складывается оценка (100 баллов)</b>",
-                "Тренд 1ч — 25 · цена у уровня — 20 · объём — 15.",
+                "Тренд 1ч — 25 · сильная зона (2+ касания) — 20 · объём — 15.",
                 "RSI — 10 · MACD — 10 · POC — 10 · ATR/стоп — 10.",
                 "",
                 "Балл — это сумма совпавших условий, а не вероятность выигрыша.",
@@ -433,10 +422,9 @@ def apply(g):
             try:
                 async with g["_DB_POOL"].acquire() as conn:
                     rows = await conn.fetch("""
-                    SELECT source,
+                    SELECT source, direction,
                         CASE
-                            WHEN score BETWEEN 70 AND 79 THEN '70–79'
-                            WHEN score BETWEEN 80 AND 89 THEN '80–89'
+                            WHEN score BETWEEN 85 AND 89 THEN '85–89'
                             WHEN score BETWEEN 90 AND 100 THEN '90–100'
                         END AS bucket,
                         COUNT(*) AS trades,
@@ -449,29 +437,62 @@ def apply(g):
                       AND strategy_version = $1
                       AND ((source = 'live' AND status IN ('WIN', 'LOSS'))
                            OR (source = 'backtest' AND status = 'CLOSED'))
-                      AND result_r IS NOT NULL AND score BETWEEN 70 AND 100
-                    GROUP BY source, 2
-                    ORDER BY source, MIN(score)
+                      AND result_r IS NOT NULL AND score BETWEEN 85 AND 100
+                    GROUP BY source, direction, 3
+                    ORDER BY source, direction, MIN(score)
                 """, g["STRATEGY_VERSION"])
-                lines = ["", "📊 <b>Результаты по баллам</b>"]
-                found = {(row["source"], row["bucket"]): row for row in rows}
+                    coin_rows = await conn.fetch("""
+                    SELECT source, coin,
+                        COUNT(*) AS trades,
+                        COUNT(*) FILTER (WHERE result_r > 0) AS wins,
+                        AVG(result_r) AS avg_r,
+                        COALESCE(SUM(result_r) FILTER (WHERE result_r > 0), 0) AS gross_win,
+                        ABS(COALESCE(SUM(result_r) FILTER (WHERE result_r < 0), 0)) AS gross_loss
+                    FROM signals
+                    WHERE source IN ('live', 'backtest')
+                      AND strategy_version = $1
+                      AND ((source = 'live' AND status IN ('WIN', 'LOSS'))
+                           OR (source = 'backtest' AND status = 'CLOSED'))
+                      AND result_r IS NOT NULL
+                    GROUP BY source, coin
+                    ORDER BY source, coin
+                    """, g["STRATEGY_VERSION"])
+                lines = ["", "📊 <b>Результаты по баллам и направлению</b>"]
+                found = {(row["source"], row["direction"], row["bucket"]): row for row in rows}
                 for source, source_title in (("backtest", "🧪 Бэктест"), ("live", "📡 Live")):
                     lines.append(f"<b>{source_title}</b>")
-                    for bucket in ("70–79", "80–89", "90–100"):
-                        row = found.get((source, bucket))
+                    for direction in ("LONG", "SHORT"):
+                        lines.append(f"  <b>{direction}</b>")
+                        for bucket in ("85–89", "90–100"):
+                            row = found.get((source, direction, bucket))
+                            if not row:
+                                lines.append(f"  {bucket}: пока нет закрытых сделок")
+                                continue
+                            count = int(row["trades"] or 0)
+                            wins = int(row["wins"] or 0)
+                            pf = (float(row["gross_win"] or 0) / float(row["gross_loss"])
+                                  if float(row["gross_loss"] or 0) > 0 else None)
+                            wr = wins / count * 100 if count else 0.0
+                            pf_text = f"{pf:.2f}" if pf is not None else "н/д"
+                            lines.append(
+                                f"  {bucket}: {count} · WR {wr:.1f}% · "
+                                f"avg {float(row['avg_r'] or 0):+.2f}R · PF {pf_text}"
+                            )
+                lines.extend(["", "📊 <b>Результаты по монетам</b>"])
+                coins_found = {(row["source"], row["coin"]): row for row in coin_rows}
+                for source, source_title in (("backtest", "🧪 Бэктест"), ("live", "📡 Live")):
+                    lines.append(f"<b>{source_title}</b>")
+                    for coin in g["COINS"]:
+                        row = coins_found.get((source, coin))
                         if not row:
-                            lines.append(f"{bucket}: пока нет сделок")
                             continue
                         count = int(row["trades"] or 0)
                         wins = int(row["wins"] or 0)
-                        pf = (float(row["gross_win"] or 0) / float(row["gross_loss"])
-                              if float(row["gross_loss"] or 0) > 0 else None)
                         wr = wins / count * 100 if count else 0.0
+                        loss = float(row["gross_loss"] or 0)
+                        pf = float(row["gross_win"] or 0) / loss if loss > 0 else None
                         pf_text = f"{pf:.2f}" if pf is not None else "н/д"
-                        lines.append(
-                            f"{bucket}: {count} сделок · WR {wr:.1f}% · "
-                            f"avg {float(row['avg_r'] or 0):+.2f}R · PF {pf_text}"
-                        )
+                        lines.append(f"{coin}: {count} · WR {wr:.1f}% · avg {float(row['avg_r'] or 0):+.2f}R · PF {pf_text}")
                 return (base + "\n" + "\n".join(lines))[:4000]
             except Exception:
                 g["logging"].exception("Score statistics query failed")

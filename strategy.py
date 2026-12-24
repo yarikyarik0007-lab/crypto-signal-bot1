@@ -148,23 +148,13 @@ def apply(g):
             d = -1
         else:
             return reject("h1_trend_or_candle_direction")
-        hi = max(range(len(prev)), key=lambda i: prev[i]["h"])
-        lo = min(range(len(prev)), key=lambda i: prev[i]["l"])
-        top, bot = prev[hi]["h"], prev[lo]["l"]
-        levels = []
-        for i in range(2, len(prev) - 2):          # заметные максимумы и минимумы
-            seg = prev[i-2:i+3]
-            if prev[i]["h"] == max(c["h"] for c in seg): levels.append(prev[i]["h"])
-            if prev[i]["l"] == min(c["l"] for c in seg): levels.append(prev[i]["l"])
-        if (d == 1 and lo < hi) or (d == -1 and hi < lo):   # Фибоначчи 0.5 и 0.618
-            base = top if d == 1 else bot
-            levels += [base - d * (top - bot) * x for x in (0.5, 0.618)]
-        touch = s["l"] if d == 1 else s["h"]
-        hit = [x for x in levels if (touch - x) * d <= x * 0.002 and (s["c"] - x) * d > 0
-               and abs(touch - x) <= x * 0.004]
-        if not hit:
-            return reject("no_level_retest")
-        level = min(hit, key=lambda x: abs(touch - x))
+        from support_zones import analyze_support_resistance
+        direction = "LONG" if d == 1 else "SHORT"
+        zone_data = analyze_support_resistance(k[-240:], direction=direction, lookback=240)
+        selected_zone = zone_data.get("selected")
+        if not selected_zone or not zone_data.get("touched") or int(selected_zone.get("strength", 0)) < 55:
+            return reject("no_strong_zone_retest")
+        level = float(selected_zone["center"])
         closes = [c["c"] for c in k[-200:]]
         r = rsi_(closes)
         m, mp = macd_(closes), macd_(closes[:-1])
@@ -203,6 +193,11 @@ def apply(g):
                     "macd_hist_change": float(m["hist"] - mp["hist"]),
                     "volume_ratio": float(s["v"] / avg) if avg else None,
                     "retest_level": float(level),
+                    "zone_strength": int(selected_zone["strength"]),
+                    "zone_touches": int(selected_zone["touches"]),
+                    "zone_lower": float(selected_zone["lower"]),
+                    "zone_upper": float(selected_zone["upper"]),
+                    "fib_levels": zone_data.get("fib", []),
                     "poc": float(poc),
                     "atr": float(atr),
                     "atr_pct": float(atr / price * 100) if price else None,
@@ -316,6 +311,8 @@ def apply(g):
                     "score_items": score_data["items"],
                     "near_level": score_data.get("near_level", False),
                     "level": score_data.get("level"),
+                    "zone": score_data.get("zone"),
+                    "zones": score_data.get("zones", {}),
                     "trend_15m": score_data.get("trend"),
                 })
                 active = active_by_coin.get(coin)
@@ -372,7 +369,7 @@ def apply(g):
                     sig["score_items"] = score_data.get("items", [])
                     # Attach only closed candles used by this signal so the outbox
                     # can render a self-contained chart without another market request.
-                    sig["chart_candles"] = k[-80:]
+                    sig["chart_candles"] = k[-240:]
                     signal_id = await g["save_live_signal"](sig)
                     if signal_id > 0:
                         await save_scan_diagnostic(
