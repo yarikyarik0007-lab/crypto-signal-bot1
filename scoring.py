@@ -250,7 +250,7 @@ def apply(g):
             fresh = await original_fetch_coin(coin, interval)
             previous = g.get("_MARKET_CACHE", {}).get(coin, {})
             for key in ("score", "direction", "score_items", "near_level", "level",
-                        "trend_15m", "active_signal", "signal_entry", "signal_sl", "signal_tp"):
+                        "trend_15m", "zone", "zones", "active_signal", "signal_entry", "signal_sl", "signal_tp"):
                 if key in previous:
                     fresh[key] = previous[key]
             fresh["status"] = previous.get("status", fresh.get("status", "NONE"))
@@ -359,6 +359,17 @@ def apply(g):
             for item in state.get("score_items", []):
                 mark_icon = "✅" if item.get("passed") else "❌"
                 lines.append(f"{mark_icon} {item.get('title')}: {item.get('points')} б. — {item.get('detail', '')}")
+            zone = state.get("zone") or {}
+            if zone:
+                lines.extend([
+                    "",
+                    f"🧱 <b>Сильная зона {zone.get('side', 'уровня')}</b>",
+                    f"Диапазон: <code>{float(zone.get('lower', 0)):.8g} – {float(zone.get('upper', 0)):.8g}</code>",
+                    f"Сила: <b>{int(zone.get('strength', 0))}/100</b> · касаний: <b>{int(zone.get('touches', 0))}</b>",
+                ])
+                fibs = (state.get("zones") or {}).get("fib", [])
+                if fibs:
+                    lines.append("Fibonacci: " + " · ".join(f"{float(x['ratio']):.3f}: {float(x['price']):.8g}" for x in fibs))
             active = state.get("active_signal")
             if active:
                 lines.extend([
