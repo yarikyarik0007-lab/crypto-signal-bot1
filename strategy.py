@@ -28,6 +28,41 @@ def apply(g):
 
     score_schema_ready = False
 
+    async def execute_demo_entry(sig: dict, signal_id: int) -> None:
+        """Submit a risk-sized order only when both persistent and env kill switches allow it."""
+        if os.getenv("UPSCALE_AUTO_TRADING_ENABLED", "").lower() not in ("1", "true", "yes"):
+            return
+        if await g["is_auto_execution_paused"]():
+            return
+        api_key = os.getenv("UPSCALE_API_KEY", "").strip()
+        session = g.get("_SESSION")
+        if not api_key or session is None or session.closed:
+            await g["record_upscale_execution_event"](signal_id, sig["coin"], "SKIPPED", "Upscale API или HTTP-сессия недоступны")
+            return
+        try:
+            snapshot = await g["fetch_demo_terminal"](session, api_key)
+            market = next((item for item in snapshot["markets"]
+                           if str((item.get("config") or {}).get("baseAsset", "")).upper() == str(sig["coin"]).upper()), None)
+            if market is None:
+                raise RuntimeError("Монета отсутствует среди доступных Demo-рынков.")
+            result = await g["execute_demo_signal"](
+                session, api_key, snapshot["account"], snapshot["risk"], market,
+                sig, snapshot["positions"], snapshot["orders"],
+            )
+            plan = result.get("plan") or {}
+            order = result.get("order") or {}
+            await g["record_upscale_execution_event"](
+                signal_id, sig["coin"], "EXECUTED", "Demo-вход подтверждён; защитные SL/TP проверены",
+                str(order.get("id") or "") or None, str(order.get("status") or "") or None,
+                plan.get("riskUsd"), plan.get("leverageValue"), True, True,
+            )
+            logging.warning("Upscale Demo order accepted: signal_id=%s coin=%s direction=%s risk_pct=%s",
+                            signal_id, sig["coin"], sig["direction"], plan.get("riskPct"))
+        except Exception as exc:
+            reason = str(exc)[:450]
+            await g["record_upscale_execution_event"](signal_id, sig["coin"], "SKIPPED", reason)
+            logging.warning("Upscale Demo entry skipped: signal_id=%s coin=%s reason=%s", signal_id, sig["coin"], reason)
+
     async def ensure_score_schema():
         nonlocal score_schema_ready
         if score_schema_ready or g.get("_DB_POOL") is None:
@@ -345,7 +380,8 @@ def apply(g):
                             {"signal_id": signal_id, "direction": sig["direction"]}, score_data,
                         )
                         sig["signal_id"] = signal_id
-                        # Signals-only mode: no exchange orders are submitted.
+                        # Demo execution is separately gated by Render env + persistent DB kill switch.
+                        await execute_demo_entry(sig, signal_id)
                         cache.update({
                             "status": sig["direction"],
                             "active_signal": True,
