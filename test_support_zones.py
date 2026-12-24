@@ -11,7 +11,7 @@ def candles_with_repeated_support():
             "t": i * 900000, "o": 103.0, "h": 105.0,
             "l": low, "c": 103.0, "v": 1000.0,
         })
-    candles[-1].update({"o": 101.5, "h": 104.0, "l": 100.5, "c": 102.5})
+    candles[-1].update({"o": 101.5, "h": 104.0, "l": 100.5, "c": 100.9})
     return candles
 
 
