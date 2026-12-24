@@ -219,8 +219,9 @@ async def manual_m1_review(session,all_rows,k_by_coin):
     pool=[x for x in all_rows if x.get("variant")=="A2_next_open_follow_cooldown_from_signal"]
     shorts=sorted([x for x in pool if x["direction"]=="SHORT"],key=lambda x:x["signal_time_utc"])
     longs=sorted([x for x in pool if x["direction"]=="LONG"],key=lambda x:x["signal_time_utc"])
-    sample=sorted(shorts[:8]+longs[:2],key=lambda x:x["signal_time_utc"]); reviewed=[]
+    sample=sorted(shorts[:8]+longs[:2],key=lambda x:x["signal_time_utc"])+sorted(shorts[8:]+longs[2:],key=lambda x:x["signal_time_utc"]); reviewed=[]; verified=0
     for n,tr in enumerate(sample,1):
+        if verified>=10: break
         coin=tr["coin"]; candles=k_by_coin[coin]; by_time={c["t"]:idx for idx,c in enumerate(candles)}
         ei=by_time.get(int(dt.datetime.fromisoformat(tr["entry_time_utc"]).timestamp()*1000))
         exit_i=by_time.get(int(dt.datetime.fromisoformat(tr["exit_time_utc"]).timestamp()*1000))
@@ -241,6 +242,7 @@ async def manual_m1_review(session,all_rows,k_by_coin):
             j,minute_ms,reason,price=first
             matched=(j==exit_i and reason==tr["exit_reason"] and abs(price-float(tr["exit_price"]))<=max(1e-8,abs(price)*1e-8))
             reviewed.append({"sample":n,"coin":coin,"direction":tr["direction"],"signal_time_utc":tr["signal_time_utc"],"entry_time_utc":tr["entry_time_utc"],"recorded_exit_time_utc":tr["exit_time_utc"],"recorded_exit_reason":tr["exit_reason"],"recorded_exit_price":tr["exit_price"],"m1_first_touch_time_utc":utc(minute_ms),"m1_first_touch_reason":reason,"m1_first_touch_price":price,"m15_bars_checked":bars,"m1_minutes_checked":minutes,"manual_status":"MATCH" if matched else "MISMATCH"})
+            if matched: verified+=1
         else: reviewed.append({"sample":n,"coin":coin,"direction":tr["direction"],"signal_time_utc":tr["signal_time_utc"],"recorded_exit_reason":tr["exit_reason"],"m15_bars_checked":bars,"m1_minutes_checked":minutes,"manual_status":issue or "UNVERIFIED"})
     return reviewed
 
