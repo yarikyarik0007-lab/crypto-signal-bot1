@@ -441,6 +441,22 @@ def apply(g):
                     GROUP BY source, direction, 3
                     ORDER BY source, direction, MIN(score)
                 """, g["STRATEGY_VERSION"])
+                    coin_rows = await conn.fetch("""
+                    SELECT source, coin,
+                        COUNT(*) AS trades,
+                        COUNT(*) FILTER (WHERE result_r > 0) AS wins,
+                        AVG(result_r) AS avg_r,
+                        COALESCE(SUM(result_r) FILTER (WHERE result_r > 0), 0) AS gross_win,
+                        ABS(COALESCE(SUM(result_r) FILTER (WHERE result_r < 0), 0)) AS gross_loss
+                    FROM signals
+                    WHERE source IN ('live', 'backtest')
+                      AND strategy_version = $1
+                      AND ((source = 'live' AND status IN ('WIN', 'LOSS'))
+                           OR (source = 'backtest' AND status = 'CLOSED'))
+                      AND result_r IS NOT NULL
+                    GROUP BY source, coin
+                    ORDER BY source, coin
+                    """, g["STRATEGY_VERSION"])
                 lines = ["", "📊 <b>Результаты по баллам и направлению</b>"]
                 found = {(row["source"], row["direction"], row["bucket"]): row for row in rows}
                 for source, source_title in (("backtest", "🧪 Бэктест"), ("live", "📡 Live")):
@@ -462,6 +478,21 @@ def apply(g):
                                 f"  {bucket}: {count} · WR {wr:.1f}% · "
                                 f"avg {float(row['avg_r'] or 0):+.2f}R · PF {pf_text}"
                             )
+                lines.extend(["", "📊 <b>Результаты по монетам</b>"])
+                coins_found = {(row["source"], row["coin"]): row for row in coin_rows}
+                for source, source_title in (("backtest", "🧪 Бэктест"), ("live", "📡 Live")):
+                    lines.append(f"<b>{source_title}</b>")
+                    for coin in g["COINS"]:
+                        row = coins_found.get((source, coin))
+                        if not row:
+                            continue
+                        count = int(row["trades"] or 0)
+                        wins = int(row["wins"] or 0)
+                        wr = wins / count * 100 if count else 0.0
+                        loss = float(row["gross_loss"] or 0)
+                        pf = float(row["gross_win"] or 0) / loss if loss > 0 else None
+                        pf_text = f"{pf:.2f}" if pf is not None else "н/д"
+                        lines.append(f"{coin}: {count} · WR {wr:.1f}% · avg {float(row['avg_r'] or 0):+.2f}R · PF {pf_text}")
                 return (base + "\n" + "\n".join(lines))[:4000]
             except Exception:
                 g["logging"].exception("Score statistics query failed")
