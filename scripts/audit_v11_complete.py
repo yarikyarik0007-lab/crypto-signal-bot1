@@ -273,7 +273,7 @@ def write_csv(path,rows):
 
 async def main():
     strategy.apply(vars(bot))
-    all_candidates=[]; all_closed=[]; all_open=[]; all_expired=[]; quality=[]; candidate_summary=[]; stop_rows=[]; variant_summary=[]; manual_review=[]; candles_by_coin={}; dual_hit_rows=[]
+    all_candidates=[]; all_closed=[]; all_open=[]; all_expired=[]; quality=[]; candidate_summary=[]; stop_rows=[]; variant_summary=[]; manual_review=[]; candles_by_coin={}; dual_hit_rows=[]; entry_gap_rows=[]
     async with aiohttp.ClientSession() as session:
         bot._SESSION=session
         for coin in COINS:
@@ -301,6 +301,12 @@ async def main():
     async with aiohttp.ClientSession() as review_session:
         manual_review=await manual_m1_review(review_session,all_closed,candles_by_coin)
         dual_hit_rows=await audit_all_dual_hit_windows(review_session,all_closed,candles_by_coin)
+    for tr in all_closed:
+        if tr.get("variant")=="A2_next_open_follow_cooldown_from_signal":
+            k=candles_by_coin[tr["coin"]]; signal_close=float(k[tr["signal_i"]]["c"]); next_open=float(k[tr["entry_i"]]["o"])
+            entry_gap_rows.append({"coin":tr["coin"],"direction":tr["direction"],"signal_time_utc":tr["signal_time_utc"],
+                "signal_close":signal_close,"next_15m_open":next_open,"gap_abs":next_open-signal_close,
+                "gap_pct":(next_open-signal_close)/signal_close*100 if signal_close else None})
     total=[]
     for name in ["A1_signal_close_follow_cooldown_from_signal","A2_next_open_follow_cooldown_from_signal","B_next_open_bot_expiry_one_active_cooldown_after_sl_tp"]:
         t=[x for x in all_closed if x["variant"]==name]; o=[x for x in all_open if x["variant"]==name]; e=[x for x in all_expired if x["variant"]==name]
@@ -310,6 +316,7 @@ async def main():
     write_csv(OUT/"v11_expired_signals.csv",all_expired)
     write_csv(OUT/"v11_manual_m1_review_10.csv",manual_review)
     write_csv(OUT/"v11_m1_dual_hit_windows.csv",dual_hit_rows)
+    write_csv(OUT/"v11_entry_gap_audit.csv",entry_gap_rows)
     write_csv(OUT/"v11_unresolved.csv",all_open)
     write_csv(OUT/"v11_stop_observations.csv",stop_rows)
     (OUT/"v11_data_quality.json").write_text(json.dumps(quality,ensure_ascii=False,indent=2))
