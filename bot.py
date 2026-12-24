@@ -399,12 +399,14 @@ def describe_volume(volumes: list[float]) -> str:
     return "Средний"
 
 
-async def fetch_coin_data(coin: str) -> dict:
+async def fetch_coin_data(coin: str, interval: str = "4h") -> dict:
     symbol = BINGX_SYMBOL[coin]
+    if interval not in {"15m", "1h", "4h"}:
+        interval = "4h"
 
     klines = await _get_json(
         f"{BINGX_BASE}/openApi/swap/v2/quote/klines",
-        {"symbol": symbol, "interval": "4h", "limit": 100},
+        {"symbol": symbol, "interval": interval, "limit": 100},
     )
     candles = _parse_klines(klines) if klines else []
     closes = [c["c"] for c in candles]
@@ -412,8 +414,9 @@ async def fetch_coin_data(coin: str) -> dict:
 
     price = closes[-1] if closes else None
     change_24h = None
-    if len(closes) >= 7 and closes[-7]:
-        change_24h = round((closes[-1] - closes[-7]) / closes[-7] * 100, 2)
+    bars_24h = {"15m": 96, "1h": 24, "4h": 6}[interval]
+    if len(closes) > bars_24h and closes[-bars_24h-1]:
+        change_24h = round((closes[-1] - closes[-bars_24h-1]) / closes[-bars_24h-1] * 100, 2)
 
     trend = "Недостаточно данных"
     sma20, sma50 = _sma(closes, 20), _sma(closes, 50)
@@ -2122,30 +2125,35 @@ def main_menu_keyboard(states: dict) -> InlineKeyboardMarkup:
 def more_keyboard() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="📰 Новости", callback_data="news"),
-        InlineKeyboardButton(text="🧪 Бэктест всех монет", callback_data="backtest_all"),
+        InlineKeyboardButton(text="🟢 Сигналы", callback_data="signals"),
+        InlineKeyboardButton(text="📊 Статистика", callback_data="analytics"),
     )
-    builder.row(InlineKeyboardButton(text="👁 Demo · только просмотр", callback_data="upscale_info"))
-    builder.row(InlineKeyboardButton(text="📐 Индикатор зон TradingView", callback_data="indicator_zones"))
-    builder.row(InlineKeyboardButton(text="🏠 Главное меню", callback_data="back"))
+    builder.row(
+        InlineKeyboardButton(text="🧾 Журнал", callback_data="journal"),
+        InlineKeyboardButton(text="🛡 Риск", callback_data="risk"),
+    )
+    builder.row(
+        InlineKeyboardButton(text="🌐 Рынок", callback_data="market"),
+        InlineKeyboardButton(text="👁 Demo", callback_data="upscale_info"),
+    )
+    builder.row(InlineKeyboardButton(text="⚙️ Настройки", callback_data="settings"))
+    builder.row(InlineKeyboardButton(text="🏠 Монеты", callback_data="back"))
     return builder.as_markup()
 
-
-def coin_card_keyboard(coin: str) -> InlineKeyboardMarkup:
+def coin_card_keyboard(coin: str, interval: str = "1h") -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
-    builder.row(
-        InlineKeyboardButton(text="📐 Тех. анализ", callback_data=f"details:{coin}"),
-        InlineKeyboardButton(text="🧪 Исторический тест", callback_data=f"backtest:{coin}"),
-    )
+    builder.row(*[
+        InlineKeyboardButton(
+            text=(f"• {tf} •" if tf == interval else tf),
+            callback_data=f"coin:{coin}:{tf}",
+        ) for tf in ("15m", "1h", "4h")
+    ])
     builder.row(InlineKeyboardButton(
-        text="📈 Открыть в TradingView", url=tradingview_chart_url(coin)
-    ))
-    builder.row(InlineKeyboardButton(
-        text="📐 Индикатор зон", callback_data="indicator_zones"
+        text="📈 TradingView", url=tradingview_chart_url(coin, interval={"15m":"15","1h":"60","4h":"240"}[interval])
     ))
     builder.row(
-        InlineKeyboardButton(text="🔄 Обновить", callback_data=f"coin:{coin}"),
-        InlineKeyboardButton(text="🌐 Обзор рынка", callback_data="market"),
+        InlineKeyboardButton(text="🔄 Обновить", callback_data=f"coin:{coin}:{interval}"),
+        InlineKeyboardButton(text="⬅️ Монеты", callback_data="back"),
     )
     return builder.as_markup()
 
@@ -3644,11 +3652,20 @@ async def cb_upscale_info(callback: CallbackQuery):
 
 @router.callback_query(F.data.startswith("coin:"))
 async def cb_coin_card(callback: CallbackQuery):
-    coin = callback.data.split(":")[1]
-    await callback.answer("Обновляю…")
-    state = await fetch_coin_data(coin)
+    parts = callback.data.split(":")
+    coin = parts[1].upper() if len(parts) > 1 else ""
+    interval = parts[2] if len(parts) > 2 and parts[2] in {"15m", "1h", "4h"} else "1h"
+    if coin not in COINS:
+        await callback.answer("Монета не найдена.", show_alert=True)
+        return
+    await callback.answer("Обновляю рынок…")
+    previous = _MARKET_CACHE.get(coin, {})
+    state = await fetch_coin_data(coin, interval)
+    for key in ("status", "active_signal", "signal_entry", "signal_sl", "signal_tp", "score"):
+        if key in previous:
+            state[key] = previous[key]
     _MARKET_CACHE[coin] = state
-    await callback.message.edit_text(render_coin_card(state), reply_markup=coin_card_keyboard(coin))
+    await callback.message.edit_text(render_coin_card(state), reply_markup=coin_card_keyboard(coin, interval))
 
 
 @router.callback_query(F.data.startswith("backtest:"))
