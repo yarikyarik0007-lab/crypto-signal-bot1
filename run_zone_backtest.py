@@ -129,11 +129,16 @@ def run_symbol(symbol, minutes, variant="baseline"):
             h1_i += 1
         while h4_i < len(h4) and h4[h4_i]["t"] + 240*INTERVAL_MS <= signal_close_t:
             h4_i += 1
-        hist_h1, hist_h4 = h1[:h1_i], h4[:h4_i]
+        # Every feature is bounded: 240 M15 bars for zones/Fib and 200 H1/H4
+        # bars for EMA trend. Passing only these windows avoids quadratic prefix
+        # copying and repeated full-history scans across 3 variants x 11 symbols.
+        hist_h1 = h1[max(0, h1_i-200):h1_i]
+        hist_h4 = h4[max(0, h4_i-200):h4_i]
         if len(hist_h1) < 60 or len(hist_h4) < 60:
             continue
         # The signal is known only after this M15 bar closes.
-        setup = analyze_setup(m15[:i+1], hist_h1, hist_h4, variant=variant)
+        recent_m15 = m15[max(0, i-239):i+1]
+        setup = analyze_setup(recent_m15, hist_h1, hist_h4, variant=variant)
         if not setup:
             continue
         lo = bisect.bisect_left(minute_times, signal_close_t)
