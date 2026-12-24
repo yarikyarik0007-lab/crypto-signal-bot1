@@ -526,7 +526,7 @@ def apply(g):
         lines += ["", "⚠️ Исторический тест не гарантирует будущую доходность."]
         return "\\n".join(lines)
 
-    g.update(STRATEGY_VERSION="v1.0-scalp15m", fetch_historical_klines=fetch,
+    g.update(STRATEGY_VERSION="v1.1-scalp15m-sr", fetch_historical_klines=fetch,
              run_backtest=run_backtest, run_backtest_baseline=lambda *a, **kw: [],
              market_data_loop=market_loop,
              render_backtest=lambda coin, n, st: report(f"Бэктест · {coin}", st),
