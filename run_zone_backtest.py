@@ -1,4 +1,4 @@
-"""Download Binance Vision USD-M 1m archives and run a no-lookahead zone v1.2 research backtest.
+"""Download Binance Vision USD-M 1m archives and run a no-lookahead zone v1.3 research backtest.
 
 Research only. No order execution. Uses only fully closed M15/H1/H4 bars for signals
 and subsequent M1 bars for exits. Default lookback is 90 days.
