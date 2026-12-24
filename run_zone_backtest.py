@@ -97,15 +97,26 @@ def run_symbol(symbol, minutes):
         # Do not overlap positions for the same symbol in this baseline.
         if signal_close_t < last_exit_t:
             continue
+        # Entry is the first tradable M1 open after the M15 signal closes, not the
+        # already-known M15 close. Re-anchor the 2R target to that executable price.
+        setup = dict(setup)
+        setup["entry_price"] = float(future[0]["o"])
+        risk = abs(setup["entry_price"] - setup["sl_price"])
+        if risk <= 0 or (setup["direction"] == "LONG" and setup["entry_price"] <= setup["sl_price"]) or (setup["direction"] == "SHORT" and setup["entry_price"] >= setup["sl_price"]):
+            continue
+        setup["tp_price"] = setup["entry_price"] + 2*risk if setup["direction"] == "LONG" else setup["entry_price"] - 2*risk
         outcome = resolve_on_minutes(setup, future, fee_rate=FEE_RATE, max_minutes=240)
         if outcome is None:
             continue
+        # Timeouts are closed at the final available M1 close; they are not discarded.
         if outcome["result"] == "OPEN":
-            unresolved += 1
-            continue  # unresolved trades are reported separately, not silently counted as wins
+            exit_price = float(future[min(outcome["bars_held"]-1, len(future)-1)]["c"])
+            gross_r = ((exit_price - setup["entry_price"]) if setup["direction"] == "LONG" else (setup["entry_price"] - exit_price)) / risk
+            fee_r = FEE_RATE * setup["entry_price"] / risk
+            outcome = {"result": "TIMEOUT", "r": gross_r - fee_r, "exit_price": exit_price,
+                       "bars_held": outcome["bars_held"], "exit_reason": "TIME_LIMIT"}
         # Conservative additional slippage on entry and exit, expressed in R.
-        risk = abs(setup["entry_price"] - setup["sl_price"])
-        slip_r = (2 * SLIPPAGE_RATE * setup["entry_price"]) / risk if risk else 0
+        slip_r = (2 * SLIPPAGE_RATE * setup["entry_price"]) / risk
         net_r = outcome["r"] - slip_r
         trades.append({
             "symbol": symbol, "time_utc": datetime.fromtimestamp(signal["t"]/1000, timezone.utc).isoformat(),
