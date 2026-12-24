@@ -99,7 +99,7 @@ def score_coin(k15, *, ema_last=None, rsi_fn=None, macd_fn=None, atr_fn=None):
     items = _empty_items()
     result = {
         "score": 0, "direction": None, "status": "NONE",
-        "items": items, "near_level": False, "level": None,
+        "items": items, "near_level": False, "level": None, "zone": None, "zones": {"supports": [], "resistances": [], "fib": []},
         "trend": None, "ready": False,
     }
     if not isinstance(k15, (list, tuple)) or len(k15) < 400:
@@ -156,40 +156,19 @@ def score_coin(k15, *, ema_last=None, rsi_fn=None, macd_fn=None, atr_fn=None):
     volume_ok = avg_volume > 0 and float(s["v"]) >= avg_volume * VOLUME_MULTIPLIER
     mark("volume", volume_ok, f"{float(s['v']) / avg_volume:.2f}×" if avg_volume > 0 else "средний объём недоступен")
 
-    high_idx = max(range(len(prev)), key=lambda i: prev[i]["h"])
-    low_idx = min(range(len(prev)), key=lambda i: prev[i]["l"])
-    top, bottom = float(prev[high_idx]["h"]), float(prev[low_idx]["l"])
-    levels = []
-    for i in range(2, len(prev) - 2):
-        segment = prev[i-2:i+3]
-        if prev[i]["h"] == max(c["h"] for c in segment):
-            levels.append(float(prev[i]["h"]))
-        if prev[i]["l"] == min(c["l"] for c in segment):
-            levels.append(float(prev[i]["l"]))
-    if (sign == 1 and low_idx < high_idx) or (sign == -1 and high_idx < low_idx):
-        base = top if sign == 1 else bottom
-        levels.extend(base - sign * (top - bottom) * ratio for ratio in (0.5, 0.618))
-
-    touch = float(s["l"] if sign == 1 else s["h"])
-    close = float(s["c"])
-    near = []
-    hit = []
-    for level in levels:
-        if level <= 0:
-            continue
-        distance = abs(touch - level) / level
-        if distance <= LEVEL_NEAR_PCT:
-            near.append((distance, level))
-        if ((touch - level) * sign <= level * 0.002
-                and (close - level) * sign > 0
-                and abs(touch - level) <= level * LEVEL_TOUCH_PCT):
-            hit.append(level)
-    result["near_level"] = bool(near)
-    selected = min(hit, key=lambda x: abs(touch - x)) if hit else (
-        min(near, key=lambda x: x[0])[1] if near else None
-    )
-    result["level"] = selected
-    mark("level", bool(hit), f"уровень {selected:.8g}" if selected else ("рядом нет" if not near else "рядом, но касание не подтверждено"))
+    from support_zones import analyze_support_resistance
+    zone_data = analyze_support_resistance(k15[-240:], direction=direction, lookback=240)
+    selected_zone = zone_data.get("selected")
+    hit = bool(selected_zone and zone_data.get("touched")
+               and int(selected_zone.get("strength", 0)) >= 55)
+    result["near_level"] = bool(selected_zone)
+    result["level"] = selected_zone.get("center") if selected_zone else None
+    result["zone"] = selected_zone
+    result["zones"] = {"supports": zone_data.get("supports", []),
+                       "resistances": zone_data.get("resistances", []),
+                       "fib": zone_data.get("fib", [])}
+    mark("level", hit, (f"зона {selected_zone['center']:.8g} · сила {selected_zone['strength']}/100 · касания {selected_zone['touches']}"
+                        if selected_zone else "сильная зона рядом не найдена"))
 
     closes = [float(c["c"]) for c in k15[-200:]]
     rsi_value = rsi_fn(closes) if rsi_fn else None
@@ -349,7 +328,6 @@ def apply(g):
                 g["InlineKeyboardButton"](text="ℹ️ Памятка", callback_data="legend"),
             )
             builder.row(
-                g["InlineKeyboardButton"](text="📰 Новости", callback_data="news"),
                 g["InlineKeyboardButton"](text="📊 Статистика", callback_data="stats"),
             )
             builder.row(g["InlineKeyboardButton"](text="🧪 Бэктест по всем монетам", callback_data="backtest_all"))
