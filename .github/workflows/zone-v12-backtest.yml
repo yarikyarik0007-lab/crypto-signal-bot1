@@ -1,4 +1,4 @@
-name: Zone v1.2 historical backtest
+name: Zone v1.3 strategy variant research backtest
 on:
   push:
     branches: [research/zone-trading-v1-2]
@@ -22,17 +22,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Run historical M1 backtest
+      - name: Run 90-day variant comparison
         env:
           BACKTEST_DAYS: ${{ inputs.days || '90' }}
           FEE_RATE: "0.0012"
           SLIPPAGE_RATE: "0.0002"
         run: |
-          python -m py_compile zone_strategy_v12.py run_zone_backtest.py
+          python -m py_compile zone_strategy_v12.py run_zone_backtest.py test_strategy_variants.py
+          python -m unittest test_strategy_variants.py
           python run_zone_backtest.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: zone-v1.2-backtest-results
+          name: zone-v1.3-variant-results
           path: artifacts/
           if-no-files-found: warn
