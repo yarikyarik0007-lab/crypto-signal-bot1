@@ -40,6 +40,67 @@ def _atr(candles, period=14):
     return sum(tr) / len(tr) if tr else None
 
 
+
+def _heikin_ashi_last(candles):
+    """Return the last two completed Heikin-Ashi candles."""
+    if len(candles) < 2:
+        return []
+    ha_open = (float(candles[0]["o"]) + float(candles[0]["c"])) / 2
+    ha_close = (float(candles[0]["o"]) + float(candles[0]["h"]) +
+                float(candles[0]["l"]) + float(candles[0]["c"])) / 4
+    values = [(ha_open, ha_close)]
+    for candle in candles[1:]:
+        close = (float(candle["o"]) + float(candle["h"]) +
+                 float(candle["l"]) + float(candle["c"])) / 4
+        open_ = (ha_open + ha_close) / 2
+        values.append((open_, close))
+        ha_open, ha_close = open_, close
+    return values[-2:]
+
+
+def _rsi(candles, period=14):
+    if len(candles) < period + 1:
+        return None
+    changes = [float(candles[i]["c"]) - float(candles[i-1]["c"])
+               for i in range(len(candles)-period, len(candles))]
+    gains = sum(max(x, 0.0) for x in changes) / period
+    losses = sum(max(-x, 0.0) for x in changes) / period
+    if losses == 0:
+        return 100.0 if gains > 0 else 50.0
+    rs = gains / losses
+    return 100.0 - 100.0 / (1.0 + rs)
+
+
+def _mfi(candles, period=14):
+    if len(candles) < period + 1:
+        return None
+    positive = negative = 0.0
+    start = len(candles) - period
+    for i in range(start, len(candles)):
+        cur, prev = candles[i], candles[i-1]
+        typical = (float(cur["h"]) + float(cur["l"]) + float(cur["c"])) / 3
+        prev_typical = (float(prev["h"]) + float(prev["l"]) + float(prev["c"])) / 3
+        flow = typical * float(cur["v"])
+        if typical > prev_typical:
+            positive += flow
+        elif typical < prev_typical:
+            negative += flow
+    if negative == 0:
+        return 100.0 if positive > 0 else 50.0
+    ratio = positive / negative
+    return 100.0 - 100.0 / (1.0 + ratio)
+
+
+def _bollinger(candles, period=20, deviations=2.0):
+    if len(candles) < period:
+        return None
+    values = [float(x["c"]) for x in candles[-period:]]
+    mean = sum(values) / period
+    variance = sum((x - mean) ** 2 for x in values) / period
+    std = variance ** 0.5
+    return mean - deviations * std, mean + deviations * std
+
+
 def _confirmed_pivots(candles, side, left=2, right=2):
     """Return pivots whose right-hand confirmation bars have already closed."""
     pivots = []
@@ -103,7 +164,7 @@ def _fib_levels(candles):
 
 
 def analyze_setup(m15, h1, h4, m1=None, *, min_zone_strength=55,
-                  min_volume_ratio=1.25, min_rr=1.5):
+                  min_volume_ratio=1.25, min_rr=1.5, variant="baseline"):
     """Return a candidate setup or None. m1 is optional and never assumed present.
 
     A setup requires a confirmed H4 trend, a retest/reclaim of a repeated M15
@@ -142,6 +203,37 @@ def analyze_setup(m15, h1, h4, m1=None, *, min_zone_strength=55,
         return None
     if direction == "SHORT" and not (float(s["h"]) >= zone["lower"] and price < zone["center"] and price < float(s["o"])):
         return None
+
+
+    # Independent research variants inspired by public Freqtrade examples.
+    # These are original OHLCV implementations, not copied strategy code.
+    if variant == "ha_trend":
+        ha = _heikin_ashi_last(m15[-60:])
+        ema20 = _ema([float(x["c"]) for x in m15], 20)
+        if len(ha) != 2 or ema20 is None:
+            return None
+        prev_open, prev_close = ha[-2]
+        last_open, last_close = ha[-1]
+        if direction == "LONG":
+            if not (last_close > last_open and last_close > prev_close and price > ema20):
+                return None
+        else:
+            if not (last_close < last_open and last_close < prev_close and price < ema20):
+                return None
+    elif variant == "bb_rsi_mfi":
+        bands = _bollinger(m15, 20, 2.0)
+        rsi, mfi = _rsi(m15, 14), _mfi(m15, 14)
+        if bands is None or rsi is None or mfi is None:
+            return None
+        lower, upper = bands
+        if direction == "LONG":
+            if not (float(s["l"]) <= lower and price > lower and rsi <= 50 and mfi <= 55):
+                return None
+        else:
+            if not (float(s["h"]) >= upper and price < upper and rsi >= 50 and mfi >= 45):
+                return None
+    elif variant != "baseline":
+        raise ValueError(f"Unknown strategy variant: {variant}")
 
     prior_volumes = [float(c["v"]) for c in m15[-21:-1]]
     avg_volume = sum(prior_volumes) / len(prior_volumes) if prior_volumes else 0
