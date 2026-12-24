@@ -41,7 +41,7 @@ def render_terminal_home(states: dict) -> str:
     online = sum(bool(s.get("ok")) for s in values)
     active = sum(s.get("status") in ("LONG", "SHORT") for s in values)
     waiting = sum(s.get("status") in ("WAIT", "WATCH", "INTEREST_ZONE") for s in values)
-    return "\\n".join([
+    return "\n".join([
         "✦ <b>CRYPTO DESK</b>",
         f"BingX · {online}/{len(values)} рынков доступны",
         f"Сигналы: <b>{active}</b> · Наблюдение: <b>{waiting}</b>",
@@ -125,7 +125,7 @@ def render_coin_overview(state: dict) -> str:
     status = state.get("status", "NONE")
     interval = state.get("interval", "1h")
     if not state.get("ok"):
-        return f"🪙 <b>{coin}</b> · {STATUS.get(status, '⚪')}\\n\\nДанные BingX временно недоступны."
+        return f"🪙 <b>{coin}</b> · {STATUS.get(status, '⚪')}\n\nДанные BingX временно недоступны."
     rsi = state.get("rsi")
     rsi_text = f"{float(rsi):.0f}" if rsi is not None else "н/д"
     lines = [
@@ -141,7 +141,7 @@ def render_coin_overview(state: dict) -> str:
             f"Стоп: <code>{_price(state.get('signal_sl'))}</code>",
             f"Цель: <code>{_price(state.get('signal_tp'))}</code>",
         ])
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 def render_technical_details(state: dict) -> str:
     coin = state.get("coin", "—")
