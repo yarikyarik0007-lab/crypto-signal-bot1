@@ -89,8 +89,10 @@ def run_symbol(symbol, minutes):
         setup = analyze_setup(m15[:i+1], hist_h1, hist_h4)
         if not setup:
             continue
-        future = [c for c in minutes if signal_close_t <= c["t"] < signal_close_t + 240*INTERVAL_MS]
-        if not future or future[0]["t"] < signal_close_t:
+        lo = bisect.bisect_left(minute_times, signal_close_t)
+        hi = bisect.bisect_left(minute_times, signal_close_t + 240*INTERVAL_MS, lo)
+        future = minutes[lo:hi]
+        if not future:
             continue
         # Do not overlap positions for the same symbol in this baseline.
         if signal_close_t < last_exit_t:
@@ -99,6 +101,7 @@ def run_symbol(symbol, minutes):
         if outcome is None:
             continue
         if outcome["result"] == "OPEN":
+            unresolved += 1
             continue  # unresolved trades are reported separately, not silently counted as wins
         # Conservative additional slippage on entry and exit, expressed in R.
         risk = abs(setup["entry_price"] - setup["sl_price"])
