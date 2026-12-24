@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths:
       - "strategy.py"
-      - "scripts/audit_v11_replay.py"
+      - "scripts/audit_v11_complete.py"
       - ".github/workflows/audit-v11.yml"
 
 permissions:
@@ -14,7 +14,7 @@ permissions:
 jobs:
   replay:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -22,13 +22,13 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Run read-only audit replay
-        run: python scripts/audit_v11_replay.py
-      - name: Upload audit outputs
+      - name: Run complete read-only audit replay
+        run: python scripts/audit_v11_complete.py
+      - name: Upload complete audit outputs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: crypto-desk-v11-audit
+          name: crypto-desk-v11-complete-audit
           path: audit_artifacts/
           if-no-files-found: warn
           retention-days: 14
