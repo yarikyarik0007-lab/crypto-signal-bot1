@@ -298,8 +298,8 @@ def apply(g):
         def render_menu(states):
             groups = [
                 ("🔥 Активные", ("LONG", "SHORT")),
-                ("🟡 Ожидание", ("WAIT",)),
-                ("🔵 Зона интереса", ("INTEREST_ZONE",)),
+                ("⏳ Ожидание", ("WAIT",)),
+                ("🎯 Зона интереса", ("INTEREST_ZONE",)),
                 ("👀 Наблюдение", ("WATCH",)),
                 ("⚪ Нет условий", ("NONE",)),
             ]
