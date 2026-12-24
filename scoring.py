@@ -265,7 +265,7 @@ def apply(g):
             for coin, state in g.get("_MARKET_CACHE", {}).items():
                 previous = old.get(coin, {})
                 for key in ("score", "direction", "score_items", "near_level", "level",
-                            "trend_15m", "active_signal", "signal_entry", "signal_sl", "signal_tp"):
+                            "trend_15m", "zone", "zones", "active_signal", "signal_entry", "signal_sl", "signal_tp"):
                     if key in previous:
                         state[key] = previous[key]
                 if previous.get("status") in ("LONG", "SHORT"):
