@@ -142,8 +142,8 @@ def main():
         print(f"Downloading {symbol} {DAYS}d 1m data...", flush=True)
         minutes = fetch_1m(symbol, start_ms, end_ms)
         print(f"{symbol}: {len(minutes)} minute candles", flush=True)
-        trades = run_symbol(symbol, minutes)
-        print(f"{symbol}: {json.dumps(summarize(trades))}", flush=True)
+        trades, unresolved = run_symbol(symbol, minutes)
+        print(f"{symbol}: {json.dumps(summarize(trades))}; unresolved={unresolved}", flush=True)
         all_trades.extend(trades)
     os.makedirs("artifacts", exist_ok=True)
     with open("artifacts/zone_v12_trades.csv", "w", newline="") as f:
