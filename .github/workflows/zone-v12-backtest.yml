@@ -1,0 +1,33 @@
+name: Zone v1.2 historical backtest
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Historical window in days (minimum 30)"
+        required: false
+        default: "30"
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: research/zone-trading-v1-2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run historical M1 backtest
+        env:
+          BACKTEST_DAYS: ${{ inputs.days }}
+          FEE_RATE: "0.0012"
+          SLIPPAGE_RATE: "0.0002"
+        run: |
+          python -m py_compile zone_strategy_v12.py run_zone_backtest.py
+          python run_zone_backtest.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zone-v1.2-backtest-results
+          path: artifacts/
+          if-no-files-found: warn
