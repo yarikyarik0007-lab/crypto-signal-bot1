@@ -529,6 +529,7 @@ def apply(g):
 
     g.update(STRATEGY_VERSION="v1.1-scalp15m-sr", fetch_historical_klines=fetch,
              run_backtest=run_backtest, run_backtest_baseline=lambda *a, **kw: [],
+             audit_evaluate=evaluate, audit_outcome=outcome, audit_run_backtest=run_backtest,
              market_data_loop=market_loop,
              render_backtest=lambda coin, n, st: report(f"Бэктест · {coin}", st),
              render_backtest_all=report_all)
