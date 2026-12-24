@@ -134,7 +134,7 @@ def hit_one(direction,sl,tp,c):
     if ht: return "TAKE_PROFIT",tp
     return None,None
 
-async def resolve(session,coin,k,cand,entry_mode,m1_cache):
+async def resolve(session,coin,k,cand,entry_mode,m1_cache,expire_after_first_bar=False):
     i=cand["i"]; sig=cand["sig"]; d=cand["direction"]; sign=1 if d=="LONG" else -1
     ei=i+1
     if ei>=len(k): return None,"NO_NEXT_CANDLE"
@@ -153,7 +153,14 @@ async def resolve(session,coin,k,cand,entry_mode,m1_cache):
                 "entry":entry,"sl":sl,"tp":tp,"last_mark":last["c"],"unrealized_R":(last["c"]-entry)*sign/risk,
                 "reason":"DATA_GAP"}, "UNRESOLVED"
         reason,fill=hit_one(d,sl,tp,c)
-        if reason is None: continue
+        if reason is None:
+            if expire_after_first_bar and j==ei:
+                return {"status":"EXPIRED","coin":coin,"direction":d,"signal_i":i,"entry_i":ei,
+                    "entry":entry,"sl":sl,"tp":tp,"exit_i":j,"exit_price":float(c["c"]),
+                    "expiry_reason":"ENTRY_WINDOW_EXPIRED","holding_bars":1,
+                    "signal_stop_pct":cand["stop_pct"],"signal_stop_atr":cand["stop_atr"],
+                    "atr":cand["atr"]}, "EXPIRED"
+            continue
         if (d=="LONG" and c["l"]<=sl and c["h"]>=tp) or (d=="SHORT" and c["h"]>=sl and c["l"]<=tp):
             m1,mstatus=await fetch_m1_resolution(session,coin,c,sl,tp,d,m1_cache)
             if m1 is None:
@@ -175,8 +182,8 @@ async def resolve(session,coin,k,cand,entry_mode,m1_cache):
         "stop_pct":abs(entry-sl)/entry*100,"stop_atr":abs(entry-sl)/(cand["atr"] or 1e-30),
         "signal_stop_pct":cand["stop_pct"],"signal_stop_atr":cand["stop_atr"],"atr":cand["atr"]}, "UNRESOLVED"
 
-async def run_variant(session,coin,k,candidates,name,entry_mode,cooldown_from_signal,one_active):
-    closed=[]; open_rows=[]; skipped=Counter(); selected=0; next_allowed=0; m1_cache={}
+async def run_variant(session,coin,k,candidates,name,entry_mode,cooldown_from_signal,one_active,expire_after_first_bar=False):
+    closed=[]; open_rows=[]; expired_rows=[]; skipped=Counter(); selected=0; next_allowed=0; m1_cache={}
     for cand in candidates:
         i=cand["i"]
         if i<next_allowed:
@@ -185,7 +192,7 @@ async def run_variant(session,coin,k,candidates,name,entry_mode,cooldown_from_si
         # Variant A's cooldown is signal-triggered even if the next-open entry is invalid.
         if cooldown_from_signal:
             next_allowed=i+COOLDOWN
-        row,status=await resolve(session,coin,k,cand,entry_mode,m1_cache)
+        row,status=await resolve(session,coin,k,cand,entry_mode,m1_cache,expire_after_first_bar)
         if row is None:
             skipped[status]+=1
             continue
@@ -194,11 +201,14 @@ async def run_variant(session,coin,k,candidates,name,entry_mode,cooldown_from_si
         if status=="CLOSED":
             row["exit_time_utc"]=utc(k[row["exit_i"]]["t"]); closed.append(row)
             next_allowed=(i+COOLDOWN) if cooldown_from_signal else (row["exit_i"]+COOLDOWN)
+        elif status=="EXPIRED":
+            row["expiry_time_utc"]=utc(k[row["exit_i"]]["t"]); expired_rows.append(row)
+            # Live SQL cooldown excludes EXPIRED rows (no result_r).
         else:
             row["last_mark_time_utc"]=utc(k[-1]["t"]); open_rows.append(row)
             if one_active: break
             if cooldown_from_signal: next_allowed=i+COOLDOWN
-    return closed,open_rows,{"candidate_count":len(candidates),"selected_after_cooldown":selected,
+    return closed,open_rows,expired_rows,{"candidate_count":len(candidates),"selected_after_cooldown":selected,
         "skipped":dict(skipped),"m1_windows_checked":len(m1_cache)}
 
 def calc_stats(rows):
@@ -218,7 +228,7 @@ def write_csv(path,rows):
 
 async def main():
     strategy.apply(vars(bot))
-    all_candidates=[]; all_closed=[]; all_open=[]; quality=[]; candidate_summary=[]; stop_rows=[]; variant_summary=[]
+    all_candidates=[]; all_closed=[]; all_open=[]; all_expired=[]; quality=[]; candidate_summary=[]; stop_rows=[]; variant_summary=[]; manual_review=[]
     async with aiohttp.ClientSession() as session:
         bot._SESSION=session
         for coin in COINS:
@@ -234,21 +244,22 @@ async def main():
             stop_rows.extend([{"coin":coin,"signal_stop_pct":x["stop_pct"],"signal_stop_atr":x["stop_atr"],
                 "signal_entry":x["signal_price"],"stop_distance":x["stop_distance"],"atr":x["atr"]} for x in candidates])
             variants=[
-                ("A1_signal_close_follow_cooldown_from_signal","signal_close",True,False),
-                ("A2_next_open_follow_cooldown_from_signal","next_open",True,False),
-                ("B_next_open_one_active_cooldown_after_close","next_open",False,True)]
-            for name,mode,from_signal,one in variants:
-                closed,opened,meta=await run_variant(session,coin,k,candidates,name,mode,from_signal,one)
-                all_closed.extend(closed); all_open.extend(opened)
+                ("A1_signal_close_follow_cooldown_from_signal","signal_close",True,False,False),
+                ("A2_next_open_follow_cooldown_from_signal","next_open",True,False,False),
+                ("B_next_open_bot_expiry_one_active_cooldown_after_sl_tp","next_open",False,True,True)]
+            for name,mode,from_signal,one,expire_first in variants:
+                closed,opened,expired,meta=await run_variant(session,coin,k,candidates,name,mode,from_signal,one,expire_first)
+                all_closed.extend(closed); all_open.extend(opened); all_expired.extend(expired)
                 variant_summary.append({"variant":name,"coin":coin,**calc_stats(closed),
-                    "unresolved":len(opened),"open_mark_R":sum(x.get("unrealized_R",0) for x in opened),**meta})
+                    "expired":len(expired),"unresolved":len(opened),"open_mark_R":sum(x.get("unrealized_R",0) for x in opened),**meta})
             print(f"{coin}: closed 15m={len(k)} candidates={len(candidates)} gaps={q['gap_count']} missing={q['missing_bars']}")
     total=[]
-    for name in ["A1_signal_close_follow_cooldown_from_signal","A2_next_open_follow_cooldown_from_signal","B_next_open_one_active_cooldown_after_close"]:
-        t=[x for x in all_closed if x["variant"]==name]; o=[x for x in all_open if x["variant"]==name]
-        total.append({"variant":name,**calc_stats(t),"unresolved":len(o),"open_mark_R":sum(x.get("unrealized_R",0) for x in o)})
+    for name in ["A1_signal_close_follow_cooldown_from_signal","A2_next_open_follow_cooldown_from_signal","B_next_open_bot_expiry_one_active_cooldown_after_sl_tp"]:
+        t=[x for x in all_closed if x["variant"]==name]; o=[x for x in all_open if x["variant"]==name]; e=[x for x in all_expired if x["variant"]==name]
+        total.append({"variant":name,**calc_stats(t),"expired":len(e),"unresolved":len(o),"open_mark_R":sum(x.get("unrealized_R",0) for x in o)})
     write_csv(OUT/"v11_all_candidates.csv",all_candidates)
     write_csv(OUT/"v11_closed_trades.csv",all_closed)
+    write_csv(OUT/"v11_expired_signals.csv",all_expired)
     write_csv(OUT/"v11_unresolved.csv",all_open)
     write_csv(OUT/"v11_stop_observations.csv",stop_rows)
     (OUT/"v11_data_quality.json").write_text(json.dumps(quality,ensure_ascii=False,indent=2))
