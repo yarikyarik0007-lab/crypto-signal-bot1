@@ -85,6 +85,9 @@ def make_candidates(k):
     for i in range(400,len(k)-1):
         window=k[max(0,i-399):i+1]
         if len(window)<400: continue
+        if any(window[z]["t"]-window[z-1]["t"]!=M15 for z in range(1,len(window))):
+            rejects["candidate_window_data_gap"]+=1
+            continue
         q=bot.score_at_index(k,i)
         score=int(q.get("score",0))
         if score<85: rejects["score_below_85"]+=1; continue
