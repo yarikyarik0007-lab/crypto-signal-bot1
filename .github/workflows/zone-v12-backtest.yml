@@ -1,0 +1,39 @@
+name: Zone v1.3 strategy variant research backtest
+on:
+  push:
+    branches: [research/strategy-ensemble-v1-3]
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Historical window in days (minimum 30)"
+        required: false
+        default: "90"
+concurrency:
+  group: zone-v13-variant-backtest
+  cancel-in-progress: true
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: research/strategy-ensemble-v1-3
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run 90-day variant comparison
+        env:
+          BACKTEST_DAYS: ${{ inputs.days || '90' }}
+          FEE_RATE: "0.0012"
+          SLIPPAGE_RATE: "0.0002"
+        run: |
+          python -m py_compile zone_strategy_v12.py run_zone_backtest.py test_strategy_variants.py
+          python -m unittest test_strategy_variants.py
+          python run_zone_backtest.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zone-v1.3-variant-results
+          path: artifacts/
+          if-no-files-found: warn
