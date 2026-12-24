@@ -7,7 +7,7 @@ on:
       days:
         description: "Historical window in days (minimum 30)"
         required: false
-        default: "30"
+        default: "90"
 concurrency:
   group: zone-v12-historical-backtest
   cancel-in-progress: true
@@ -24,7 +24,7 @@ jobs:
           python-version: "3.12"
       - name: Run historical M1 backtest
         env:
-          BACKTEST_DAYS: ${{ inputs.days }}
+          BACKTEST_DAYS: ${{ inputs.days || '90' }}
           FEE_RATE: "0.0012"
           SLIPPAGE_RATE: "0.0002"
         run: |
