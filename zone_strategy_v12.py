@@ -198,6 +198,14 @@ def analyze_setup(m15, h1, h4, m1=None, *, min_zone_strength=55,
     else:
         return None
 
+    # Cheap high-selectivity gate first: avoid rebuilding pivot clusters and
+    # Fib levels for candles that cannot pass relative-volume confirmation.
+    prior_volumes = [float(c["v"]) for c in m15[-21:-1]]
+    avg_volume = sum(prior_volumes) / len(prior_volumes) if prior_volumes else 0
+    volume_ratio = float(s["v"]) / avg_volume if avg_volume > 0 else 0
+    if volume_ratio < min_volume_ratio:
+        return None
+
     zones = _zones(m15, side)
     candidates = [z for z in zones if z["strength"] >= min_zone_strength and z["lower"] <= float(s["h"]) and z["upper"] >= float(s["l"])]
     if not candidates:
@@ -239,12 +247,6 @@ def analyze_setup(m15, h1, h4, m1=None, *, min_zone_strength=55,
                 return None
     elif variant != "baseline":
         raise ValueError(f"Unknown strategy variant: {variant}")
-
-    prior_volumes = [float(c["v"]) for c in m15[-21:-1]]
-    avg_volume = sum(prior_volumes) / len(prior_volumes) if prior_volumes else 0
-    volume_ratio = float(s["v"]) / avg_volume if avg_volume > 0 else 0
-    if volume_ratio < min_volume_ratio:
-        return None
 
     fib = _fib_levels(m15[-240:])
     atr = _atr(m15[-100:])
