@@ -311,6 +311,8 @@ def apply(g):
                     "score_items": score_data["items"],
                     "near_level": score_data.get("near_level", False),
                     "level": score_data.get("level"),
+                    "zone": score_data.get("zone"),
+                    "zones": score_data.get("zones", {}),
                     "trend_15m": score_data.get("trend"),
                 })
                 active = active_by_coin.get(coin)
