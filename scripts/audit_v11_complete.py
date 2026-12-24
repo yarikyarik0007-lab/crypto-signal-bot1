@@ -82,7 +82,7 @@ def clean_data(rows):
 
 def make_candidates(k):
     out=[]; rejects=Counter()
-    for i in range(399,len(k)-1):
+    for i in range(400,len(k)-1):
         window=k[max(0,i-399):i+1]
         if len(window)<400: continue
         q=bot.score_at_index(k,i)
@@ -179,8 +179,13 @@ async def run_variant(session,coin,k,candidates,name,entry_mode,cooldown_from_si
         if i<next_allowed:
             skipped["cooldown"]+=1; continue
         selected+=1
+        # Variant A's cooldown is signal-triggered even if the next-open entry is invalid.
+        if cooldown_from_signal:
+            next_allowed=i+COOLDOWN
         row,status=await resolve(session,coin,k,cand,entry_mode,m1_cache)
-        if row is None: skipped[status]+=1; continue
+        if row is None:
+            skipped[status]+=1
+            continue
         row.update({"variant":name,"coin":coin,"score":cand["score"],"signal_time_utc":cand["signal_time"],
             "entry_time_utc":utc(k[i+1]["t"]),"entry_price":row["entry"],"stop_loss":row["sl"],"take_profit":row["tp"]})
         if status=="CLOSED":
