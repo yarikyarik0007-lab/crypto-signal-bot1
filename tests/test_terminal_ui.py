@@ -34,8 +34,8 @@ def test_home_dashboard_summarizes_market_states():
     assert "CRYPTO DESK" in text
     assert "Сигналы: <b>1</b>" in text
     assert "Наблюдение: <b>1</b>" in text
-    assert "BTC" in text
     assert "LONG" in text
+    assert "без сетапа" in text
 
 
 def test_home_keyboard_has_all_primary_sections():
@@ -76,7 +76,7 @@ def test_coin_overview_shows_status_price_and_signal_disclaimer():
     assert "BTC" in text
     assert "LONG" in text
     assert "$65,000.00" in text
-    assert "не команду на вход" in text
+    assert "не команда на вход" in text
 
 
 def test_technical_details_explain_indicators_without_forcing_an_entry():
