@@ -1,7 +1,7 @@
 name: Zone v1.3 strategy variant research backtest
 on:
   push:
-    branches: [research/zone-trading-v1-2]
+    branches: [research/strategy-ensemble-v1-3]
   workflow_dispatch:
     inputs:
       days:
@@ -9,7 +9,7 @@ on:
         required: false
         default: "90"
 concurrency:
-  group: zone-v12-historical-backtest
+  group: zone-v13-variant-backtest
   cancel-in-progress: true
 jobs:
   backtest:
@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: research/zone-trading-v1-2
+          ref: research/strategy-ensemble-v1-3
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
