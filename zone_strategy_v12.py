@@ -171,13 +171,18 @@ def analyze_setup(m15, h1, h4, m1=None, *, min_zone_strength=55,
     zone, relative volume and Fib confluence. M1 can confirm entry timing but
     is not mandatory for research backtests.
     """
-    for candles in (m15, h1, h4):
-        if not isinstance(candles, (list, tuple)) or len(candles) < 60 or not all(_valid(c) for c in candles):
-            return None
+    # Feature calculations are bounded to recent history. Avoid rescanning the
+    # full multi-month prefix on every M15 candidate during historical testing.
+    if not all(isinstance(x, (list, tuple)) and len(x) >= 60 for x in (m15, h1, h4)):
+        return None
+    if not all(_valid(c) for c in m15[-240:]) or not all(_valid(c) for c in h1[-200:]) or not all(_valid(c) for c in h4[-200:]):
+        return None
     s = m15[-1]
     price = float(s["c"])
-    closes1 = [float(c["c"]) for c in h1]
-    closes4 = [float(c["c"]) for c in h4]
+    trend_h1 = h1[-200:]
+    trend_h4 = h4[-200:]
+    closes1 = [float(c["c"]) for c in trend_h1]
+    closes4 = [float(c["c"]) for c in trend_h4]
     fast1, slow1 = _ema(closes1, 20), _ema(closes1, 50)
     fast4, slow4 = _ema(closes4, 20), _ema(closes4, 50)
     if None in (fast1, slow1, fast4, slow4):
@@ -209,7 +214,7 @@ def analyze_setup(m15, h1, h4, m1=None, *, min_zone_strength=55,
     # These are original OHLCV implementations, not copied strategy code.
     if variant == "ha_trend":
         ha = _heikin_ashi_last(m15[-60:])
-        ema20 = _ema([float(x["c"]) for x in m15], 20)
+        ema20 = _ema([float(x["c"]) for x in m15[-200:]], 20)
         if len(ha) != 2 or ema20 is None:
             return None
         prev_open, prev_close = ha[-2]
