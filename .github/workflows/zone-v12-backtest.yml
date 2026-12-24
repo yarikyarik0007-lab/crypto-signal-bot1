@@ -8,6 +8,9 @@ on:
         description: "Historical window in days (minimum 30)"
         required: false
         default: "30"
+concurrency:
+  group: zone-v12-historical-backtest
+  cancel-in-progress: true
 jobs:
   backtest:
     runs-on: ubuntu-latest
