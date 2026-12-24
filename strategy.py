@@ -155,6 +155,7 @@ def apply(g):
         if not selected_zone or not zone_data.get("touched") or int(selected_zone.get("strength", 0)) < 55:
             return reject("no_strong_zone_retest")
         level = float(selected_zone["center"])
+        touch = level
         closes = [c["c"] for c in k[-200:]]
         r = rsi_(closes)
         m, mp = macd_(closes), macd_(closes[:-1])

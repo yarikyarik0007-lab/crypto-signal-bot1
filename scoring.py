@@ -194,6 +194,8 @@ def score_coin(k15, *, ema_last=None, rsi_fn=None, macd_fn=None, atr_fn=None):
         volume_profile[bucket] = volume_profile.get(bucket, 0.0) + float(candle["v"])
     if volume_profile:
         poc = lows + (max(volume_profile, key=volume_profile.get) + 0.5) * step
+    selected = float(selected_zone["center"]) if selected_zone else None
+    touch = selected
     if hit and selected is not None and poc is not None:
         poc_ok = abs(poc - selected) <= selected * 0.005
     mark("poc", poc_ok, f"POC {poc:.8g}" if poc is not None else "нет данных")
