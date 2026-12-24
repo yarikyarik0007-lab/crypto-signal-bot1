@@ -8,6 +8,7 @@ COIN_EMOJI = {
     "BTC": "₿", "ETH": "◆", "SOL": "◎", "XRP": "✕", "BNB": "◆",
     "DOGE": "Ð", "ADA": "◈", "AVAX": "▲", "LINK": "⬡", "SUI": "💧", "ZEC": "ⓩ",
 }
+# The coin buttons show the current setup stage at a glance.
 STATUS = {
     "NONE": "⚪", "WATCH": "🟡", "INTEREST_ZONE": "🔵",
     "WAIT": "🟡", "LONG": "🟢", "SHORT": "🔴",

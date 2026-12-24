@@ -1869,10 +1869,6 @@ def render_backtest_all(per_coin: list[dict], overall: dict | None, all_trades: 
     return "\n".join(lines)
 
 
-def render_news_placeholder() -> str:
-    return "📰 <b>Новости</b>\n\nМодуль новостного анализа будет подключён позже."
-
-
 async def get_stats(source: str) -> dict:
     """Возвращает статистику завершённых сделок выбранного источника."""
     if source not in ("backtest", "live"):
@@ -3628,7 +3624,7 @@ async def cb_legend(callback: CallbackQuery):
 async def cb_more(callback: CallbackQuery):
     await callback.message.edit_text(
         "☰ <b>Дополнительные разделы</b>\n\n"
-        "Новости, исторические тесты и демо-режим.",
+        "Сигналы, статистика, журнал и Demo-режим.",
         reply_markup=more_keyboard(),
     )
     await callback.answer()
@@ -3797,12 +3793,6 @@ async def cb_details(callback: CallbackQuery):
     coin = callback.data.split(":")[1]
     state = get_coin_state(coin)
     await callback.message.edit_text(render_details(state), reply_markup=back_keyboard(coin))
-    await callback.answer()
-
-
-@router.callback_query(F.data == "news")
-async def cb_news(callback: CallbackQuery):
-    await callback.message.edit_text(render_news_placeholder(), reply_markup=back_keyboard())
     await callback.answer()
 
 
