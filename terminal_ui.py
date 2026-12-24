@@ -14,7 +14,7 @@ STATUS = {
 }
 STATUS_LABEL = {
     "NONE": "Нет сетапа", "WATCH": "Наблюдение",
-    "INTEREST_ZONE": "Уровень рядом", "WAIT": "Ждём вход",
+    "INTEREST_ZONE": "Зона интереса", "WAIT": "Ожидание",
     "LONG": "LONG", "SHORT": "SHORT",
 }
 
