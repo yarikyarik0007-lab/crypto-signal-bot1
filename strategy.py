@@ -367,7 +367,7 @@ def apply(g):
                     sig["score_items"] = score_data.get("items", [])
                     # Attach only closed candles used by this signal so the outbox
                     # can render a self-contained chart without another market request.
-                    sig["chart_candles"] = k[-80:]
+                    sig["chart_candles"] = k[-240:]
                     signal_id = await g["save_live_signal"](sig)
                     if signal_id > 0:
                         await save_scan_diagnostic(
