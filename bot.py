@@ -2125,14 +2125,20 @@ def main_menu_keyboard(states: dict) -> InlineKeyboardMarkup:
 def more_keyboard() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="📰 Новости", callback_data="news"),
-        InlineKeyboardButton(text="🧪 Бэктест всех монет", callback_data="backtest_all"),
+        InlineKeyboardButton(text="🟢 Сигналы", callback_data="signals"),
+        InlineKeyboardButton(text="📊 Статистика", callback_data="analytics"),
     )
-    builder.row(InlineKeyboardButton(text="👁 Demo · только просмотр", callback_data="upscale_info"))
-    builder.row(InlineKeyboardButton(text="📐 Индикатор зон TradingView", callback_data="indicator_zones"))
-    builder.row(InlineKeyboardButton(text="🏠 Главное меню", callback_data="back"))
+    builder.row(
+        InlineKeyboardButton(text="🧾 Журнал", callback_data="journal"),
+        InlineKeyboardButton(text="🛡 Риск", callback_data="risk"),
+    )
+    builder.row(
+        InlineKeyboardButton(text="🌐 Рынок", callback_data="market"),
+        InlineKeyboardButton(text="👁 Demo", callback_data="upscale_info"),
+    )
+    builder.row(InlineKeyboardButton(text="⚙️ Настройки", callback_data="settings"))
+    builder.row(InlineKeyboardButton(text="🏠 Монеты", callback_data="back"))
     return builder.as_markup()
-
 
 def coin_card_keyboard(coin: str, interval: str = "1h") -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
