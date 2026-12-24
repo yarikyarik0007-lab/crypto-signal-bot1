@@ -117,7 +117,7 @@ def aggregate(minutes, interval_ms):
     return out
 
 
-def run_symbol(symbol, minutes):
+def run_symbol(symbol, minutes, variant="baseline"):
     m15, h1, h4 = aggregate(minutes, 15*INTERVAL_MS), aggregate(minutes, 60*INTERVAL_MS), aggregate(minutes, 240*INTERVAL_MS)
     trades, last_exit_t, unresolved = [], -1, 0
     h1_i = h4_i = 0
@@ -133,7 +133,7 @@ def run_symbol(symbol, minutes):
         if len(hist_h1) < 60 or len(hist_h4) < 60:
             continue
         # The signal is known only after this M15 bar closes.
-        setup = analyze_setup(m15[:i+1], hist_h1, hist_h4)
+        setup = analyze_setup(m15[:i+1], hist_h1, hist_h4, variant=variant)
         if not setup:
             continue
         lo = bisect.bisect_left(minute_times, signal_close_t)
@@ -196,26 +196,44 @@ def main():
     now = datetime.now(timezone.utc)
     end_ms = int(now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()*1000)
     start_ms = end_ms - (DAYS*24*60 + 300)*INTERVAL_MS
-    all_trades = []
+    variants = ("baseline", "ha_trend", "bb_rsi_mfi")
+    trades_by_variant = {variant: [] for variant in variants}
+
     for symbol in SYMBOLS:
         print(f"Downloading {symbol} {DAYS}d 1m data from Binance Vision USD-M archives...", flush=True)
         minutes = fetch_1m(symbol, start_ms, end_ms)
         print(f"{symbol}: {len(minutes)} minute candles", flush=True)
-        trades, unresolved = run_symbol(symbol, minutes)
-        print(f"{symbol}: {json.dumps(summarize(trades))}; unresolved={unresolved}", flush=True)
-        all_trades.extend(trades)
+        for variant in variants:
+            trades, unresolved = run_symbol(symbol, minutes, variant=variant)
+            trades_by_variant[variant].extend(trades)
+            print(f"{symbol} [{variant}]: {json.dumps(summarize(trades))}; unresolved={unresolved}", flush=True)
+
     os.makedirs("artifacts", exist_ok=True)
-    with open("artifacts/zone_v12_trades.csv", "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=list(all_trades[0]) if all_trades else ["symbol"])
+    combined = []
+    report = {
+        "strategy_family": "zone-v1.3-research-variants",
+        "period_days": DAYS,
+        "symbols": SYMBOLS,
+        "fees_round_trip_rate": FEE_RATE,
+        "slippage_per_side_rate": SLIPPAGE_RATE,
+        "data_source": "Binance USD-M Vision 1m archives",
+        "variants": {}
+    }
+    for variant, trades in trades_by_variant.items():
+        for trade in trades:
+            trade["variant"] = variant
+        combined.extend(trades)
+        report["variants"][variant] = {
+            "overall": summarize(trades),
+            "by_direction": {d: summarize([x for x in trades if x["direction"] == d]) for d in ("LONG", "SHORT")},
+            "by_symbol": {s: summarize([x for x in trades if x["symbol"] == s]) for s in SYMBOLS}
+        }
+
+    with open("artifacts/zone_v13_variant_trades.csv", "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(combined[0]) if combined else ["variant", "symbol"])
         writer.writeheader()
-        writer.writerows(all_trades)
-    report = {"strategy": "zone-v1.2-combined", "period_days": DAYS,
-              "symbols": SYMBOLS, "fees_round_trip_rate": FEE_RATE,
-              "slippage_per_side_rate": SLIPPAGE_RATE,
-              "overall": summarize(all_trades),
-              "by_direction": {d: summarize([x for x in all_trades if x["direction"] == d]) for d in ("LONG", "SHORT")},
-              "by_symbol": {s: summarize([x for x in all_trades if x["symbol"] == s]) for s in SYMBOLS}}
-    with open("artifacts/zone_v12_report.json", "w") as f:
+        writer.writerows(combined)
+    with open("artifacts/zone_v13_variant_report.json", "w") as f:
         json.dump(report, f, indent=2)
     print("FINAL_REPORT=" + json.dumps(report), flush=True)
 
