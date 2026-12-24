@@ -99,6 +99,7 @@ def hit_fill(direction,sl,tp,c):
 def resolve(candles,i,sig,mode,gap_check=False):
     d=sig["direction"]; sign=1 if d=="LONG" else -1; ei=i+1
     if ei>=len(candles): return None,"NO_NEXT_CANDLE"
+    if gap_check and candles[ei]["t"]-candles[i]["t"]!=M15: return None,"ENTRY_WINDOW_DATA_GAP"
     if mode=="signal_close":
         entry=float(sig["entry_price"]); sl=float(sig["sl_price"]); tp=float(sig["tp_price"])
     else:
