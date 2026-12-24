@@ -65,7 +65,7 @@ def fetch_1m(symbol, start_ms, end_ms):
             raise RuntimeError(f"Binance monthly archive failed for {symbol} {month_tag}: {exc}") from exc
         if batch is not None:
             for x in batch:
-                if len(x) < 6:
+                if len(x) < 6 or not x[0].strip().isdigit():
                     continue
                 t = int(x[0])
                 if start_ms <= t and t + INTERVAL_MS <= end_ms:
