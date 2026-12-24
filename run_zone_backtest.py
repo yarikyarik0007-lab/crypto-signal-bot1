@@ -1,4 +1,4 @@
-"""Download Binance USD-M 1m candles and run a no-lookahead zone v1.2 research backtest.
+"""Download Binance Vision USD-M 1m archives and run a no-lookahead zone v1.2 research backtest.
 
 Research only. No order execution. Uses only fully closed M15/H1/H4 bars for signals
 and subsequent M1 bars for exits. Default lookback is 30 days.
@@ -22,40 +22,81 @@ LIMIT = 1000
 
 
 def fetch_1m(symbol, start_ms, end_ms):
-    """Fetch Bybit linear USDT perpetual 1m candles, newest-first pagination."""
-    rows, cursor_end = [], end_ms - 1
-    while cursor_end >= start_ms:
-        params = urlencode({"category": "linear", "symbol": symbol, "interval": "1",
-                            "start": start_ms, "end": cursor_end, "limit": 1000})
-        req = Request("https://api.bybit.com/v5/market/kline?" + params,
-                      headers={"User-Agent": "zone-research/1.2"})
-        payload = None
-        for attempt in range(6):
-            try:
-                with urlopen(req, timeout=30) as response:
-                    payload = json.loads(response.read().decode())
-                if payload.get("retCode") != 0:
-                    raise RuntimeError(f"Bybit retCode={payload.get('retCode')}: {payload.get('retMsg')}")
-                break
-            except (HTTPError, URLError, TimeoutError, RuntimeError) as exc:
-                if attempt == 5:
-                    raise RuntimeError(f"Bybit download failed for {symbol}: {exc}") from exc
-                time.sleep(min(2 ** attempt, 20))
-        batch = payload.get("result", {}).get("list", []) if payload else []
-        if not batch:
-            break
-        for x in batch:
-            t = int(x[0])
-            if start_ms <= t and t + INTERVAL_MS <= end_ms:
-                rows.append({"t": t, "o": float(x[1]), "h": float(x[2]),
-                             "l": float(x[3]), "c": float(x[4]), "v": float(x[5])})
-        oldest = min(int(x[0]) for x in batch)
-        if oldest >= cursor_end:
-            raise RuntimeError(f"Bybit pagination did not advance for {symbol}")
-        cursor_end = oldest - 1
-        if len(batch) < LIMIT:
-            break
-        time.sleep(0.12)
+    """Fetch Binance USD-M futures 1m candles from public ZIP archives.
+
+    Prefer monthly archives; the current month falls back to daily archives.
+    This avoids exchange REST API geo-blocks and API pagination limits.
+    """
+    import io
+    import zipfile
+    from datetime import date
+
+    def read_archive(url):
+        req = Request(url, headers={"User-Agent": "zone-research/1.2"})
+        try:
+            with urlopen(req, timeout=60) as response:
+                raw = response.read()
+        except HTTPError as exc:
+            if exc.code == 404:
+                return None
+            raise
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            name = next((n for n in archive.namelist() if n.lower().endswith(".csv")), None)
+            if not name:
+                raise RuntimeError(f"No CSV found in Binance archive: {url}")
+            with archive.open(name) as stream:
+                return list(csv.reader(io.TextIOWrapper(stream, encoding="utf-8")))
+
+    start_date = datetime.fromtimestamp(start_ms / 1000, timezone.utc).date()
+    # end_ms is exclusive; the last required candle opens no later than end_ms-1.
+    end_date = datetime.fromtimestamp((end_ms - 1) / 1000, timezone.utc).date()
+    rows = []
+    month_cursor = start_date.replace(day=1)
+    while month_cursor <= end_date:
+        year, month = month_cursor.year, month_cursor.month
+        month_tag = f"{year:04d}-{month:02d}"
+        base = f"https://data.binance.vision/data/futures/um"
+        monthly_url = (f"{base}/monthly/klines/{symbol}/1m/"
+                       f"{symbol}-1m-{month_tag}.zip")
+        batch = None
+        try:
+            batch = read_archive(monthly_url)
+        except (HTTPError, URLError, TimeoutError) as exc:
+            raise RuntimeError(f"Binance monthly archive failed for {symbol} {month_tag}: {exc}") from exc
+        if batch is not None:
+            for x in batch:
+                if len(x) < 6:
+                    continue
+                t = int(x[0])
+                if start_ms <= t and t + INTERVAL_MS <= end_ms:
+                    rows.append({"t": t, "o": float(x[1]), "h": float(x[2]),
+                                 "l": float(x[3]), "c": float(x[4]), "v": float(x[5])})
+        else:
+            # Monthly archive for the current month is not published yet.
+            day_cursor = max(start_date, month_cursor)
+            next_month = (date(year + (month == 12), 1 if month == 12 else month + 1, 1))
+            month_end = min(end_date, next_month - timedelta(days=1))
+            while day_cursor <= month_end:
+                day_tag = day_cursor.isoformat()
+                daily_url = (f"{base}/daily/klines/{symbol}/1m/"
+                             f"{symbol}-1m-{day_tag}.zip")
+                try:
+                    daily = read_archive(daily_url)
+                except (HTTPError, URLError, TimeoutError) as exc:
+                    raise RuntimeError(f"Binance daily archive failed for {symbol} {day_tag}: {exc}") from exc
+                if daily is None:
+                    raise RuntimeError(f"Binance daily archive not published: {symbol} {day_tag}")
+                for x in daily:
+                    if len(x) < 6:
+                        continue
+                    t = int(x[0])
+                    if start_ms <= t and t + INTERVAL_MS <= end_ms:
+                        rows.append({"t": t, "o": float(x[1]), "h": float(x[2]),
+                                     "l": float(x[3]), "c": float(x[4]), "v": float(x[5])})
+                day_cursor += timedelta(days=1)
+        # Advance to the first day of the next month.
+        month_cursor = date(year + (month == 12), 1 if month == 12 else month + 1, 1)
+
     by_time = {x["t"]: x for x in rows}
     return [by_time[k] for k in sorted(by_time)]
 
@@ -152,11 +193,12 @@ def summarize(trades):
 
 
 def main():
-    end_ms = int(datetime.now(timezone.utc).replace(second=0, microsecond=0).timestamp()*1000)
+    now = datetime.now(timezone.utc)
+    end_ms = int(now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()*1000)
     start_ms = end_ms - (DAYS*24*60 + 300)*INTERVAL_MS
     all_trades = []
     for symbol in SYMBOLS:
-        print(f"Downloading {symbol} {DAYS}d 1m data from Bybit linear...", flush=True)
+        print(f"Downloading {symbol} {DAYS}d 1m data from Binance Vision USD-M archives...", flush=True)
         minutes = fetch_1m(symbol, start_ms, end_ms)
         print(f"{symbol}: {len(minutes)} minute candles", flush=True)
         trades, unresolved = run_symbol(symbol, minutes)
