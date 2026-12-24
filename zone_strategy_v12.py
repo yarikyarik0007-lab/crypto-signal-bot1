@@ -1,0 +1,213 @@
+"""Research-only zone trading engine (v1.2).
+
+No live execution hooks. Inputs are chronological OHLCV candles (oldest first).
+All signal features use completed candles only; pivots are confirmed with right bars.
+"""
+from __future__ import annotations
+
+from math import isfinite
+from statistics import median
+
+FIB_RATIOS = (0.5, 0.618, 0.786)
+
+
+def _valid(c):
+    try:
+        return all(isfinite(float(c[k])) for k in ("o", "h", "l", "c", "v")) and float(c["h"]) >= float(c["l"]) and float(c["v"]) >= 0
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _ema(values, period):
+    if len(values) < period:
+        return None
+    alpha = 2.0 / (period + 1)
+    out = sum(values[:period]) / period
+    for value in values[period:]:
+        out += alpha * (value - out)
+    return out
+
+
+def _atr(candles, period=14):
+    tail = candles[-(period + 1):]
+    if len(tail) < 2:
+        return None
+    tr = []
+    for i in range(1, len(tail)):
+        p = float(tail[i - 1]["c"])
+        c = tail[i]
+        tr.append(max(float(c["h"]) - float(c["l"]), abs(float(c["h"]) - p), abs(float(c["l"]) - p)))
+    return sum(tr) / len(tr) if tr else None
+
+
+def _confirmed_pivots(candles, side, left=2, right=2):
+    """Return pivots whose right-hand confirmation bars have already closed."""
+    pivots = []
+    for i in range(left, len(candles) - right):
+        window = candles[i-left:i+right+1]
+        value = float(candles[i]["l" if side == "support" else "h"])
+        values = [float(x["l" if side == "support" else "h"]) for x in window]
+        if side == "support":
+            valid = value <= min(values[:left]) and value < min(values[left+1:])
+        else:
+            valid = value >= max(values[:left]) and value > max(values[left+1:])
+        if valid:
+            pivots.append((value, i, float(candles[i]["v"])))
+    return pivots
+
+
+def _zones(candles, side, lookback=240):
+    data = candles[-lookback:]
+    if len(data) < 12:
+        return []
+    atr = _atr(data) or 0.0
+    price = float(data[-1]["c"])
+    tolerance = max(price * 0.0025, atr * 0.45)
+    half_width = max(price * 0.0012, atr * 0.18)
+    pivots = sorted(_confirmed_pivots(data, side), key=lambda x: x[0])
+    groups = []
+    for p in pivots:
+        if groups and abs(p[0] - median(x[0] for x in groups[-1])) <= tolerance:
+            groups[-1].append(p)
+        else:
+            groups.append([p])
+    out = []
+    last = len(data) - 1
+    for group in groups:
+        center = median(x[0] for x in group)
+        touches = len(group)
+        age = last - max(x[1] for x in group)
+        strength = min(100, 25 + min(touches, 5) * 12 + max(0, 10 - int(age / max(1, len(data)) * 10)))
+        out.append({
+            "side": side, "center": center, "lower": center - half_width,
+            "upper": center + half_width, "touches": touches,
+            "strength": int(strength), "last_touch": max(x[1] for x in group),
+            "pivot_volume": sum(x[2] for x in group),
+        })
+    return sorted(out, key=lambda z: (-z["strength"], abs(z["center"] - price)))
+
+
+def _fib_levels(candles):
+    """Retracement levels from latest confirmed swing low/high, no future bars."""
+    lows = _confirmed_pivots(candles, "support")
+    highs = _confirmed_pivots(candles, "resistance")
+    if not lows or not highs:
+        return []
+    low = max(lows, key=lambda x: x[1])
+    high = max(highs, key=lambda x: x[1])
+    if low[1] < high[1]:
+        lo, hi = low[0], high[0]
+        return [{"ratio": r, "price": hi - (hi - lo) * r} for r in FIB_RATIOS]
+    lo, hi = low[0], high[0]
+    return [{"ratio": r, "price": lo + (hi - lo) * r} for r in FIB_RATIOS]
+
+
+def analyze_setup(m15, h1, h4, m1=None, *, min_zone_strength=55,
+                  min_volume_ratio=1.25, min_rr=1.5):
+    """Return a candidate setup or None. m1 is optional and never assumed present.
+
+    A setup requires a confirmed H4 trend, a retest/reclaim of a repeated M15
+    zone, relative volume and Fib confluence. M1 can confirm entry timing but
+    is not mandatory for research backtests.
+    """
+    for candles in (m15, h1, h4):
+        if not isinstance(candles, (list, tuple)) or len(candles) < 60 or not all(_valid(c) for c in candles):
+            return None
+    s = m15[-1]
+    price = float(s["c"])
+    closes1 = [float(c["c"]) for c in h1]
+    closes4 = [float(c["c"]) for c in h4]
+    fast1, slow1 = _ema(closes1, 20), _ema(closes1, 50)
+    fast4, slow4 = _ema(closes4, 20), _ema(closes4, 50)
+    if None in (fast1, slow1, fast4, slow4):
+        return None
+    h1_up = fast1 > slow1 and closes1[-1] > slow1
+    h1_down = fast1 < slow1 and closes1[-1] < slow1
+    h4_up = fast4 > slow4 and closes4[-1] > slow4
+    h4_down = fast4 < slow4 and closes4[-1] < slow4
+    if h1_up and h4_up:
+        direction, side = "LONG", "support"
+    elif h1_down and h4_down:
+        direction, side = "SHORT", "resistance"
+    else:
+        return None
+
+    zones = _zones(m15, side)
+    candidates = [z for z in zones if z["strength"] >= min_zone_strength and z["lower"] <= float(s["h"]) and z["upper"] >= float(s["l"])]
+    if not candidates:
+        return None
+    zone = min(candidates, key=lambda z: abs(price - z["center"]))
+    # Require reclaim/ rejection close, not just a touch.
+    if direction == "LONG" and not (float(s["l"]) <= zone["upper"] and price > zone["center"] and price > float(s["o"])):
+        return None
+    if direction == "SHORT" and not (float(s["h"]) >= zone["lower"] and price < zone["center"] and price < float(s["o"])):
+        return None
+
+    prior_volumes = [float(c["v"]) for c in m15[-21:-1]]
+    avg_volume = sum(prior_volumes) / len(prior_volumes) if prior_volumes else 0
+    volume_ratio = float(s["v"]) / avg_volume if avg_volume > 0 else 0
+    if volume_ratio < min_volume_ratio:
+        return None
+
+    fib = _fib_levels(m15[-240:])
+    atr = _atr(m15[-100:])
+    if not fib or not atr or price <= 0:
+        return None
+    fib_match = min(fib, key=lambda f: abs(f["price"] - zone["center"]) / price)
+    fib_distance = abs(fib_match["price"] - zone["center"]) / price
+    if fib_distance > 0.006:
+        return None
+
+    # Conservative structural stop outside the zone plus volatility buffer.
+    buffer = max(0.25 * atr, price * 0.0005)
+    stop = zone["lower"] - buffer if direction == "LONG" else zone["upper"] + buffer
+    risk = abs(price - stop)
+    if risk <= 0:
+        return None
+    # Target is at least 1.5R; a later opposite zone can be used by caller to cap target.
+    take = price + risk * 2 if direction == "LONG" else price - risk * 2
+    rr = abs(take - price) / risk
+    if rr < min_rr:
+        return None
+
+    entry_mode = "M15_ZONE_RECLAIM"
+    if m1 and len(m1) >= 3 and all(_valid(c) for c in m1[-3:]):
+        micro = m1[-1]
+        confirmed = (float(micro["c"]) > float(micro["o"]) if direction == "LONG"
+                     else float(micro["c"]) < float(micro["o"]))
+        if not confirmed:
+            return None
+        entry_mode = "M1_CONFIRMATION"
+    return {
+        "direction": direction, "entry_price": price, "sl_price": stop,
+        "tp_price": take, "rr": rr, "entry_mode": entry_mode,
+        "zone": zone, "fib": fib_match, "fib_distance_pct": fib_distance * 100,
+        "volume_ratio": volume_ratio, "atr": atr,
+        "trend_h1": "UP" if direction == "LONG" else "DOWN",
+        "trend_h4": "UP" if direction == "LONG" else "DOWN",
+    }
+
+
+def resolve_on_minutes(setup, minute_candles, *, fee_rate=0.0012, max_minutes=240):
+    """Resolve after entry using chronological M1 candles; SL wins if both hit."""
+    if not setup or not minute_candles:
+        return None
+    direction = setup["direction"]
+    entry, stop, take = (float(setup[k]) for k in ("entry_price", "sl_price", "tp_price"))
+    risk = abs(entry - stop)
+    for candle in minute_candles[:max_minutes]:
+        if not _valid(candle):
+            continue
+        if direction == "LONG":
+            hit_sl, hit_tp = float(candle["l"]) <= stop, float(candle["h"]) >= take
+        else:
+            hit_sl, hit_tp = float(candle["h"]) >= stop, float(candle["l"]) <= take
+        if hit_sl or hit_tp:
+            win = hit_tp and not hit_sl
+            gross_r = abs(take - entry) / risk if win else -1.0
+            net_r = gross_r - fee_rate * entry / risk
+            return {"result": "WIN" if win else "LOSS", "r": round(net_r, 4),
+                    "exit_price": take if win else stop, "bars_held": minute_candles.index(candle) + 1,
+                    "exit_reason": "TAKE_PROFIT" if win else "STOP_LOSS"}
+    return {"result": "OPEN", "r": None, "exit_price": None,
+            "bars_held": min(len(minute_candles), max_minutes), "exit_reason": "TIMEOUT"}
