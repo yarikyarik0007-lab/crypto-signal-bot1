@@ -17,40 +17,46 @@ SYMBOLS = os.getenv("SYMBOLS", "BTCUSDT,ETHUSDT,SOLUSDT,XRPUSDT,BNBUSDT,DOGEUSDT
 DAYS = int(os.getenv("BACKTEST_DAYS") or "30")
 FEE_RATE = float(os.getenv("FEE_RATE", "0.0012"))
 SLIPPAGE_RATE = float(os.getenv("SLIPPAGE_RATE", "0.0002"))
-BASE = "https://fapi.binance.com/fapi/v1/klines"
 INTERVAL_MS = 60_000
-LIMIT = 1500
+LIMIT = 1000
 
 
 def fetch_1m(symbol, start_ms, end_ms):
-    rows, cursor = [], start_ms
-    while cursor < end_ms:
-        params = urlencode({"symbol": symbol, "interval": "1m", "startTime": cursor,
-                            "endTime": end_ms - 1, "limit": LIMIT})
-        req = Request(BASE + "?" + params, headers={"User-Agent": "zone-research/1.2"})
+    """Fetch Bybit linear USDT perpetual 1m candles, newest-first pagination."""
+    rows, cursor_end = [], end_ms - 1
+    while cursor_end >= start_ms:
+        params = urlencode({"category": "linear", "symbol": symbol, "interval": "1",
+                            "start": start_ms, "end": cursor_end, "limit": 1000})
+        req = Request("https://api.bybit.com/v5/market/kline?" + params,
+                      headers={"User-Agent": "zone-research/1.2"})
+        payload = None
         for attempt in range(6):
             try:
                 with urlopen(req, timeout=30) as response:
                     payload = json.loads(response.read().decode())
+                if payload.get("retCode") != 0:
+                    raise RuntimeError(f"Bybit retCode={payload.get('retCode')}: {payload.get('retMsg')}")
                 break
-            except (HTTPError, URLError, TimeoutError) as exc:
+            except (HTTPError, URLError, TimeoutError, RuntimeError) as exc:
                 if attempt == 5:
-                    raise RuntimeError(f"Binance download failed for {symbol}: {exc}") from exc
+                    raise RuntimeError(f"Bybit download failed for {symbol}: {exc}") from exc
                 time.sleep(min(2 ** attempt, 20))
-        if not payload:
+        batch = payload.get("result", {}).get("list", []) if payload else []
+        if not batch:
             break
-        for x in payload:
-            rows.append({"t": int(x[0]), "o": float(x[1]), "h": float(x[2]),
-                         "l": float(x[3]), "c": float(x[4]), "v": float(x[5])})
-        next_cursor = int(payload[-1][0]) + INTERVAL_MS
-        if next_cursor <= cursor:
-            raise RuntimeError("Pagination did not advance")
-        cursor = next_cursor
-        if len(payload) < LIMIT:
+        for x in batch:
+            t = int(x[0])
+            if start_ms <= t and t + INTERVAL_MS <= end_ms:
+                rows.append({"t": t, "o": float(x[1]), "h": float(x[2]),
+                             "l": float(x[3]), "c": float(x[4]), "v": float(x[5])})
+        oldest = min(int(x[0]) for x in batch)
+        if oldest >= cursor_end:
+            raise RuntimeError(f"Bybit pagination did not advance for {symbol}")
+        cursor_end = oldest - 1
+        if len(batch) < LIMIT:
             break
-        time.sleep(0.08)
-    # Deduplicate and discard candles not fully closed at the requested end.
-    by_time = {x["t"]: x for x in rows if x["t"] + INTERVAL_MS <= end_ms}
+        time.sleep(0.12)
+    by_time = {x["t"]: x for x in rows}
     return [by_time[k] for k in sorted(by_time)]
 
 
@@ -150,7 +156,7 @@ def main():
     start_ms = end_ms - (DAYS*24*60 + 300)*INTERVAL_MS
     all_trades = []
     for symbol in SYMBOLS:
-        print(f"Downloading {symbol} {DAYS}d 1m data...", flush=True)
+        print(f"Downloading {symbol} {DAYS}d 1m data from Bybit linear...", flush=True)
         minutes = fetch_1m(symbol, start_ms, end_ms)
         print(f"{symbol}: {len(minutes)} minute candles", flush=True)
         trades, unresolved = run_symbol(symbol, minutes)
