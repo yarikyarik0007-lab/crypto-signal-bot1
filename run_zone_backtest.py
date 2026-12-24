@@ -1,7 +1,7 @@
 """Download Binance Vision USD-M 1m archives and run a no-lookahead zone v1.2 research backtest.
 
 Research only. No order execution. Uses only fully closed M15/H1/H4 bars for signals
-and subsequent M1 bars for exits. Default lookback is 30 days.
+and subsequent M1 bars for exits. Default lookback is 90 days.
 """
 from __future__ import annotations
 import bisect, csv, json, os, sys, time
@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 from zone_strategy_v12 import analyze_setup, resolve_on_minutes
 
 SYMBOLS = os.getenv("SYMBOLS", "BTCUSDT,ETHUSDT,SOLUSDT,XRPUSDT,BNBUSDT,DOGEUSDT,ADAUSDT,AVAXUSDT,LINKUSDT,SUIUSDT,ZECUSDT").split(",")
-DAYS = int(os.getenv("BACKTEST_DAYS") or "30")
+DAYS = int(os.getenv("BACKTEST_DAYS") or "90")
 FEE_RATE = float(os.getenv("FEE_RATE", "0.0012"))
 SLIPPAGE_RATE = float(os.getenv("SLIPPAGE_RATE", "0.0002"))
 INTERVAL_MS = 60_000
