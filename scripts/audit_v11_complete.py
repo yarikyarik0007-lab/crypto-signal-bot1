@@ -327,13 +327,13 @@ async def main():
         "Historical original raw snapshot not persisted; results are reconstructed from public BingX data, not byte-identical to prior run.",
         "No DB writes, no live changes, no strategy/score/filter/Fibonacci changes. Fibonacci remains metadata only.",
         "Only complete, aligned 15m candles are evaluated; any candidate window must contain 400 consecutive candles.",
-        "M1 is fetched only when a post-entry 15m candle touches both stop and target. Incomplete M1 windows are unresolved, not guessed.","",
+        "M1 is fetched for every dual-hit 15m candle and for an independent 10-trade sample (8 SHORT, 2 LONG). Incomplete M1 windows are flagged, not guessed.","",
         "## Variant comparison","",
-        "| Variant | Closed | Unresolved | WR | PF gross | PF net | Gross R | Fees R | Net R | Open mark R |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+        "| Variant | Closed | Expired | Unresolved | WR | PF gross | PF net | Gross R | Fees R | Net R | Open mark R |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for x in total:
         f=lambda v:"n/a" if v is None else f"{v:.3f}"
-        lines.append(f"| {x['variant']} | {x['closed']} | {x['unresolved']} | {x['wr_pct']:.1f}% | {f(x['pf_gross'])} | {f(x['pf_net'])} | {x['gross_R']:+.2f} | {x['fees_R']:+.2f} | {x['net_R']:+.2f} | {x['open_mark_R']:+.2f} |")
+        lines.append(f"| {x['variant']} | {x['closed']} | {x['expired']} | {x['unresolved']} | {x['wr_pct']:.1f}% | {f(x['pf_gross'])} | {f(x['pf_net'])} | {x['gross_R']:+.2f} | {x['fees_R']:+.2f} | {x['net_R']:+.2f} | {x['open_mark_R']:+.2f} |")
     lines += ["","## Candidates by coin","",
         "| Coin | Candidates | Rejected <85 | Not ready | Evaluate rejected |","|---|---:|---:|---:|---:|"]
     for x in candidate_summary:
@@ -351,7 +351,10 @@ async def main():
         "## Cooldown semantics",
         "- Existing backtest loop advances to exit candle index + 16: its cooldown starts after close.",
         "- Variant A uses a 16-candle pause from signal candle; it does not block overlap while outside cooldown.",
-        "- Variant B allows one ACTIVE position per coin and starts 16-candle cooldown after exit, matching working bot behavior.",
+        "- Variant B uses next-open entry, one ACTIVE signal per coin, and the live 15m entry-window expiry: if the first full 15m candle touches neither SL nor TP, mark EXPIRED (not a trade).",
+        "- Variant B applies 16 bars of cooldown only after SL/TP closure. Live SQL cooldown excludes EXPIRED rows (no result_r), so an expired setup does not start the 4h cooldown.",
+        f"- Manual M1 replay: {sum(x.get('manual_status')=='MATCH' for x in manual_review)}/{len(manual_review)} matched; {sum(x.get('direction')=='SHORT' for x in manual_review)} SHORT.",
+        f"- Dual-hit 15m candles audited with M1: {len(dual_hit_rows)} unique windows. See v11_m1_dual_hit_windows.csv.",
         "## Costs and metrics",
         "- Costs use active code FEE=0.0012 times entry/risk in R; net R rounded to 2 decimals per trade.",
         "- WR counts net-positive closed trades; unresolved are excluded from WR/PF and reported with mark-to-market R.",
