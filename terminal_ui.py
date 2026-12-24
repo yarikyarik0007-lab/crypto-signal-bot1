@@ -133,6 +133,7 @@ def render_coin_overview(state: dict) -> str:
         f"🪙 <b>{coin}/USDT</b> · {STATUS.get(status, '⚪')} <b>{STATUS_LABEL.get(status, 'Нет статуса')}</b>",
         f"⏱ {interval} · 💰 <b>{_price(state.get('price'))}</b>",
         f"24ч: <b>{_change(state.get('change_24h'))}</b> · Тренд: <b>{state.get('trend') or 'н/д'}</b>",
+        "<i>Статус — оценка сетапа, не команда на вход.</i>",
         f"RSI: <b>{rsi_text}</b> · Объём: <b>{state.get('volume_desc') or 'н/д'}</b>",
     ]
     if state.get("active_signal"):
@@ -181,6 +182,7 @@ def render_risk_page() -> str:
         "🟡 Перед входом проверь цену, стоп, тейк и соотношение риск/прибыль.",
         "🔵 Не догоняй цену: если уровень уже пройден, пропусти сигнал.",
         "",
+        "Размер позиции считается от стопа; риск ограничен 1% Equity. Плечо — не выше 5x.",
         "Входы проходят проверки цены, лимитов, плеча и защитных SL/TP.",
         "Статистика сигналов: /daily_stats",
     ])
