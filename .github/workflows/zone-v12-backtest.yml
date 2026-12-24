@@ -1,5 +1,7 @@
 name: Zone v1.2 historical backtest
 on:
+  push:
+    branches: [research/zone-trading-v1-2]
   workflow_dispatch:
     inputs:
       days:
