@@ -25,9 +25,9 @@ def analyze_support_resistance(candles, direction=None, lookback=240, pivot_wind
     for i in range(pivot_window, len(data)-pivot_window):
         w = data[i-pivot_window:i+pivot_window+1]
         h, l = float(data[i]["h"]), float(data[i]["l"])
-        if h >= max(float(x["h"]) for x in w):
+        if h >= max(float(x["h"]) for x in w) and (h > max(float(x["h"]) for x in w[:pivot_window]) or h > max(float(x["h"]) for x in w[pivot_window+1:])):
             pivots["resistance"].append((h,i,float(data[i]["v"])))
-        if l <= min(float(x["l"]) for x in w):
+        if l <= min(float(x["l"]) for x in w) and (l < min(float(x["l"]) for x in w[:pivot_window]) or l < min(float(x["l"]) for x in w[pivot_window+1:])):
             pivots["support"].append((l,i,float(data[i]["v"])))
     price = float(data[-1]["c"])
     band = max(price*0.0015, atr*0.20)
