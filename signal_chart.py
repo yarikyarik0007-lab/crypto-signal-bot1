@@ -31,36 +31,6 @@ def _ema(values: list[float], period: int) -> list[float | None]:
     return result
 
 
-def _pivot_levels(candles: list[tuple[float, float, float, float, float]]) -> tuple[list[float], list[float]]:
-    supports: list[float] = []
-    resistances: list[float] = []
-    # Confirmed local extrema from the closed-candle window.
-    for index in range(2, len(candles) - 2):
-        high = candles[index][1]
-        low = candles[index][2]
-        window = candles[index - 2:index + 3]
-        if high >= max(item[1] for item in window):
-            resistances.append(high)
-        if low <= min(item[2] for item in window):
-            supports.append(low)
-
-    def cluster(values: list[float]) -> list[float]:
-        if not values:
-            return []
-        values = sorted(values)
-        groups: list[list[float]] = [[values[0]]]
-        for value in values[1:]:
-            if abs(value - groups[-1][-1]) / max(value, 1e-12) <= 0.003:
-                groups[-1].append(value)
-            else:
-                groups.append([value])
-        return sorted((sum(group) / len(group) for group in groups),
-                      key=lambda value: len([x for x in values if abs(x - value) / max(value, 1e-12) <= 0.003]),
-                      reverse=True)[:3]
-
-    return cluster(supports), cluster(resistances)
-
-
 def render_signal_chart(
     candles: list[dict],
     coin: str,
@@ -96,8 +66,6 @@ def render_signal_chart(
         raise ValueError("At least 20 valid candles are required")
 
     closes = [c[3] for c in clean]
-    highs = [c[1] for c in clean]
-    lows = [c[2] for c in clean]
     ema20, ema50 = _ema(closes, 20), _ema(closes, 50)
     from support_zones import analyze_support_resistance
     zone_data = analyze_support_resistance(candles[-240:], direction=direction, lookback=240)
