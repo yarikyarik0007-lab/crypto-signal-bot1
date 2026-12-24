@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 from zone_strategy_v12 import analyze_setup, resolve_on_minutes
 
 SYMBOLS = os.getenv("SYMBOLS", "BTCUSDT,ETHUSDT,SOLUSDT,XRPUSDT,BNBUSDT,DOGEUSDT,ADAUSDT,AVAXUSDT,LINKUSDT,SUIUSDT,ZECUSDT").split(",")
-DAYS = int(os.getenv("BACKTEST_DAYS", "30"))
+DAYS = int(os.getenv("BACKTEST_DAYS") or "30")
 FEE_RATE = float(os.getenv("FEE_RATE", "0.0012"))
 SLIPPAGE_RATE = float(os.getenv("SLIPPAGE_RATE", "0.0002"))
 BASE = "https://fapi.binance.com/fapi/v1/klines"
