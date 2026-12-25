@@ -1,6 +1,6 @@
 import unittest
 
-from run_zone_retest_replay import aggregate, resolve_trade, M1_MS, M15_MS
+from run_zone_retest_replay import aggregate, resolve_trade, summarize, M1_MS, M15_MS
 
 
 def minute_rows(start, count, price=100.0):
@@ -47,6 +47,14 @@ class ZoneRetestReplayTests(unittest.TestCase):
         rows[0].update({"h": 101, "l": 97})
         result = resolve_trade("LONG", 100, 98, 104, rows)
         self.assertEqual(result["result"], "LOSS")
+
+    def test_summary_aggregates_fee_and_slippage_costs(self):
+        trade = {"net_r": 1.0, "gross_r": 1.3, "fees_r": 0.2,
+                 "slippage_r": 0.1, "dual_hit_m1": False}
+        result = summarize([trade])
+        self.assertAlmostEqual(result["fees_r"], 0.2)
+        self.assertAlmostEqual(result["slippage_r"], 0.1)
+        self.assertAlmostEqual(result["net_r"], 1.0)
 
     def test_insufficient_future_data_without_exit_is_unresolved(self):
         rows = minute_rows(0, 239)
