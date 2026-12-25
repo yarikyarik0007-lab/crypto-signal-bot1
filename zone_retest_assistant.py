@@ -1,7 +1,8 @@
 """CRYPTO DESK zone/retest assistant prototype.
 
 Research-only module. It is intentionally not imported by bot.py or strategy.py.
-All inputs must contain CLOSED candles only. No scoring/probability is produced.
+Inputs must contain CLOSED candles only; higher timeframes are selected by close time.
+No score or probability is produced.
 """
 from __future__ import annotations
 
@@ -51,14 +52,16 @@ def _validate(candles: list[dict], interval_ms: int, minimum: int, tail: int) ->
     if not isinstance(candles, list) or len(candles) < minimum:
         return "недостаточно закрытых свечей"
     required = ("t", "o", "h", "l", "c", "v")
-    for candle in candles[-tail:]:
+    window = candles[-tail:]
+    for candle in window:
         if not isinstance(candle, dict) or any(not _num(candle.get(k)) for k in required):
             return "в данных есть некорректная свеча"
-        if float(candle["h"]) < float(candle["l"]):
-            return "некорректный диапазон свечи"
-    times = [int(c["t"]) for c in candles[-tail:]]
-    if any(t % interval_ms for t in times):
-        return "временные метки не выровнены по таймфрейму"
+        t, o, h, low, close, volume = (float(candle[k]) for k in required)
+        if not t.is_integer() or int(t) % interval_ms:
+            return "временные метки не выровнены по таймфрейму"
+        if h < low or h < max(o, close) or low > min(o, close) or volume < 0:
+            return "некорректные OHLC или объём свечи"
+    times = [int(c["t"]) for c in window]
     if any(b <= a for a, b in zip(times, times[1:])):
         return "дубликат или нарушение порядка свечей"
     if any(b - a != interval_ms for a, b in zip(times, times[1:])):
@@ -97,35 +100,54 @@ def _result(state: str, direction: str | None, reasons: list[str], **extra) -> d
             "score": None, "probability": None, **extra}
 
 
+def _closed_asof(candles: list[dict], interval_ms: int, cutoff_ms: int) -> list[dict]:
+    """Keep only bars whose close time is at or before the M15 close."""
+    return [c for c in candles if int(c["t"]) + interval_ms <= cutoff_ms]
+
+
 def analyze_zone_retest(
     m15: list[dict], h1: list[dict], h4: list[dict], *, max_zone_distance_pct: float = 0.008,
     min_zone_strength: int = 55, min_room_r: float = 2.0,
 ) -> dict:
     """Return NO_TRADE / WAIT_RETEST / WAIT_CONFIRMATION / LONG / SHORT / CANCELLED.
 
-    The caller is responsible for passing closed candles. Last M15, H1 and H4
-    candles must describe the same completed market time. Any recent gap fails
-    closed instead of silently creating a setup.
+    m15 must end with the latest CLOSED M15 candle. H1/H4 inputs may contain
+    newer forming candles; these are discarded using candle close timestamps.
     """
+    if not isinstance(m15, list) or not m15:
+        return _result("NO_TRADE", None, ["нет закрытых свечей 15м"])
+    if not _num(m15[-1].get("t")):
+        return _result("NO_TRADE", None, ["некорректная временная метка 15м"])
+
+    cutoff_ms = int(m15[-1]["t"]) + M15_MS
+    h1_closed = _closed_asof(h1, H1_MS, cutoff_ms) if isinstance(h1, list) else []
+    h4_closed = _closed_asof(h4, H4_MS, cutoff_ms) if isinstance(h4, list) else []
+
+    # Validate the complete H1 lookback used to construct zones and the H4/H1
+    # history used by trend calculations, not merely a short trailing fragment.
     for data, interval, minimum, tail in (
-        (m15, M15_MS, 30, 32), (h1, H1_MS, 50, 60), (h4, H4_MS, 50, 60)
+        (m15, M15_MS, 30, 32),
+        (h1_closed, H1_MS, 50, 240),
+        (h4_closed, H4_MS, 50, 120),
     ):
         error = _validate(data, interval, minimum, tail)
         if error:
             return _result("NO_TRADE", None, [error])
 
-    last15 = m15[-1]
-    t15 = int(last15["t"])
-    if int(h1[-1]["t"]) != (t15 // H1_MS) * H1_MS or int(h4[-1]["t"]) != (t15 // H4_MS) * H4_MS:
-        return _result("NO_TRADE", None, ["таймфреймы не синхронизированы по последней закрытой свече"])
+    expected_h1_open = (cutoff_ms // H1_MS) * H1_MS - H1_MS
+    expected_h4_open = (cutoff_ms // H4_MS) * H4_MS - H4_MS
+    if int(h1_closed[-1]["t"]) != expected_h1_open or int(h4_closed[-1]["t"]) != expected_h4_open:
+        return _result("NO_TRADE", None, [
+            "нет последних полностью закрытых 1ч/4ч свечей на момент закрытия 15м"
+        ])
 
-    trend4, trend1 = _trend(h4), _trend(h1)
+    trend4, trend1 = _trend(h4_closed), _trend(h1_closed)
     if not trend4 or trend4 != trend1:
         return _result("NO_TRADE", None, ["тренды 4ч и 1ч не совпадают; вход запрещён"])
     direction = trend4
-    price = float(last15["c"])
+    price = float(m15[-1]["c"])
 
-    zone_data = analyze_support_resistance(h1[-240:], direction=direction, lookback=240)
+    zone_data = analyze_support_resistance(h1_closed[-240:], direction=direction, lookback=240)
     zones = zone_data.get("supports" if direction == "LONG" else "resistances", [])
     eligible = [
         z for z in zones
@@ -144,14 +166,9 @@ def analyze_zone_retest(
         return _result("NO_TRADE", direction, ["не удалось рассчитать ATR 15м"])
 
     last_four = m15[-4:]
-    if direction == "LONG":
-        touched = any(float(c["l"]) <= upper and float(c["h"]) >= lower for c in last_four)
-        broken = price < lower - 0.25 * atr
-        distance_from_zone = max(0.0, price - upper)
-    else:
-        touched = any(float(c["h"]) >= lower and float(c["l"]) <= upper for c in last_four)
-        broken = price > upper + 0.25 * atr
-        distance_from_zone = max(0.0, lower - price)
+    touched = any(float(c["l"]) <= upper and float(c["h"]) >= lower for c in last_four)
+    broken = (price < lower - 0.25 * atr) if direction == "LONG" else (price > upper + 0.25 * atr)
+    distance_from_zone = max(0.0, price - upper) if direction == "LONG" else max(0.0, lower - price)
     zone_view = {"lower": lower, "upper": upper, "center": center,
                  "touches": int(zone["touches"]), "strength": int(zone["strength"])}
     if broken:
@@ -160,12 +177,12 @@ def analyze_zone_retest(
     if not touched:
         return _result("WAIT_RETEST", direction, ["старший тренд совпадает; ждём возврат цены в зону"],
                        zone=zone_view, market_context={"4h": trend4, "1h": trend1})
-    if not _rejection(last15, direction):
+    if not _rejection(m15[-1], direction):
         return _result("WAIT_CONFIRMATION", direction, ["зона протестирована; ждём закрытую свечу отвержения"],
                        zone=zone_view, market_context={"4h": trend4, "1h": trend1})
 
     avg_volume = sum(float(c["v"]) for c in m15[-21:-1]) / 20
-    volume_ratio = float(last15["v"]) / avg_volume if avg_volume > 0 else 0.0
+    volume_ratio = float(m15[-1]["v"]) / avg_volume if avg_volume > 0 else 0.0
     if volume_ratio < 1.1:
         return _result("WAIT_CONFIRMATION", direction, ["отскок есть, но объём ниже 1,1× среднего"],
                        zone=zone_view, volume_ratio=round(volume_ratio, 2))
@@ -207,5 +224,5 @@ def analyze_zone_retest(
         atr_15m=atr, max_entry_deviation=max_deviation,
         entry_rule="вход только на следующей свече; если open отклонился от entry_reference более чем на max_entry_deviation — пропустить",
         invalidation="закрытие 15м за дальней границей зоны с буфером 0,25 ATR",
-        opposing_zone_edge=obstacles[0][1] if obstacles else None,
+        opposing_zone_edge=min(obstacles, key=lambda item: item[0])[1] if obstacles else None,
     )
