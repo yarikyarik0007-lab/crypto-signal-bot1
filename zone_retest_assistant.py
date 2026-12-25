@@ -120,7 +120,7 @@ def analyze_zone_retest(
     """
     if not isinstance(m15, list) or not m15:
         return _result("NO_TRADE", None, ["нет закрытых свечей 15м"])
-    if not _num(m15[-1].get("t")):
+    if not isinstance(m15[-1], dict) or not _num(m15[-1].get("t")):
         return _result("NO_TRADE", None, ["некорректная временная метка 15м"])
 
     cutoff_ms = int(m15[-1]["t"]) + M15_MS
