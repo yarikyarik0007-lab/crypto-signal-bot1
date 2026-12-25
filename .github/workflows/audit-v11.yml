@@ -6,12 +6,34 @@ on:
     paths:
       - "strategy.py"
       - "scripts/audit_v11_complete.py"
+      - "scripts/audit_expired_daily.py"
       - ".github/workflows/audit-v11.yml"
 
 permissions:
   contents: read
 
 jobs:
+  expired_daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install audit dependency
+        run: pip install aiohttp
+      - name: Fetch and value EXPIRED signals from public BingX candles
+        run: python scripts/audit_expired_daily.py
+      - name: Upload EXPIRED valuation
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crypto-desk-expired-daily
+          path: expired_daily_artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
   replay:
     runs-on: ubuntu-latest
     timeout-minutes: 45
