@@ -336,7 +336,7 @@ def main() -> None:
         "execution": {
             "entry": "next M15 open; skip if gap >0.25 ATR(15m)",
             "exit": "M1 chronology; stop-first if both levels touch in one M1 bar; 4h time limit",
-            "fee_rate_round_trip": FEE_RATE, "slippage_rate_per_side": SLIPPAGE_RATE,
+            "fee_rate_per_trade": FEE_RATE, "slippage_rate_per_side": SLIPPAGE_RATE,
             "max_hold_minutes": MAX_HOLD_MINUTES,
         },
         "results": {
