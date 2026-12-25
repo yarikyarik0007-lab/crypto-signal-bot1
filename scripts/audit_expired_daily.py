@@ -127,7 +127,8 @@ async def main():
            "eligible_m1_from_utc":datetime.fromtimestamp(first_minute/1000,timezone.utc).isoformat(),
            "recorded_exit":"STOP_LOSS","recorded_exit_price":sl,"data_status":"UNKNOWN"}
     try:
-        mins=await fetch(session,coin,"1m",first_minute,end_15m-1)
+        async with aiohttp.ClientSession(timeout=timeout) as m1session:
+            mins=await fetch(m1session,coin,"1m",first_minute,end_15m-1)
         check["m1_count"]=len(mins)
         first_hit=None
         for m in mins:
