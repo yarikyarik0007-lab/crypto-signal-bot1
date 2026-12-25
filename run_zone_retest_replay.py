@@ -141,10 +141,9 @@ def resolve_trade(direction: str, entry: float, stop: float, take: float,
     if risk <= 0 or not future_minutes:
         return None
     window = future_minutes[:MAX_HOLD_MINUTES]
-    if len(window) < MAX_HOLD_MINUTES:
-        return None  # insufficient future data: unresolved, not a fabricated timeout
-
     for idx, candle in enumerate(window):
+        if idx and candle["t"] - window[idx - 1]["t"] != M1_MS:
+            return None  # missing minute: do not infer an exit across a data gap
         if direction == "LONG":
             hit_sl, hit_tp = candle["l"] <= stop, candle["h"] >= take
         else:
@@ -165,6 +164,8 @@ def resolve_trade(direction: str, entry: float, stop: float, take: float,
                 "net_r": gross_r - fee_r - slip_r,
             }
 
+    if len(window) < MAX_HOLD_MINUTES:
+        return None  # insufficient future data: unresolved, not a fabricated timeout
     exit_price = float(window[-1]["c"])
     gross_r = ((exit_price - entry) if direction == "LONG" else (entry - exit_price)) / risk
     fee_r = fee_rate * entry / risk
@@ -267,6 +268,9 @@ def run_symbol(symbol: str, minutes: list[dict], eval_start_ms: int, split_ms: i
 
         m1_start = bisect.bisect_left(minute_times, signal_close_t)
         future = minutes[m1_start:m1_start + MAX_HOLD_MINUTES]
+        if not future or future[0]["t"] != signal_close_t:
+            unresolved += 1
+            continue
         outcome = resolve_trade(direction, entry, stop, take, future)
         if outcome is None:
             unresolved += 1
