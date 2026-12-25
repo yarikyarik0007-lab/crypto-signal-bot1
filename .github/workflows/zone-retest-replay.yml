@@ -12,13 +12,14 @@ on:
       days:
         description: "Test window in days (last 30 days reserved for OOS)"
         required: false
-        default: "90"
+        default: "180"
 jobs:
   replay:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      BACKTEST_DAYS: ${{ inputs.days || '90' }}
+      BACKTEST_DAYS: ${{ inputs.days || '180' }}
+      OOS_DAYS: "60"
       FEE_RATE: "0.0012"
       SLIPPAGE_RATE: "0.0002"
     steps:
