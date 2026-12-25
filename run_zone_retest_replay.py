@@ -27,7 +27,7 @@ SYMBOLS = os.getenv(
 ).split(",")
 DAYS = int(os.getenv("BACKTEST_DAYS", "90"))
 WARMUP_DAYS = 25
-OOS_DAYS = 30
+OOS_DAYS = int(os.getenv("OOS_DAYS", "60"))
 FEE_RATE = float(os.getenv("FEE_RATE", "0.0012"))  # round-trip
 SLIPPAGE_RATE = float(os.getenv("SLIPPAGE_RATE", "0.0002"))  # each side
 MAX_HOLD_MINUTES = 240
