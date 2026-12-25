@@ -347,6 +347,14 @@ def main() -> None:
                 symbol: summarize([t for t in all_trades if t["symbol"] == symbol])
                 for symbol in SYMBOLS
             },
+            "by_sample_by_symbol": {
+                sample: {
+                    symbol: summarize([t for t in all_trades
+                                       if t["sample"] == sample and t["symbol"] == symbol])
+                    for symbol in SYMBOLS
+                }
+                for sample in ("IS", "OOS")
+            },
             "by_direction": {
                 direction: summarize([t for t in all_trades if t["direction"] == direction])
                 for direction in ("LONG", "SHORT")
