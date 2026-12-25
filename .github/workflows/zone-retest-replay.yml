@@ -1,0 +1,43 @@
+name: CRYPTO DESK zone-retest historical replay
+on:
+  push:
+    branches: [feature/zone-retest-assistant]
+    paths:
+      - "zone_retest_assistant.py"
+      - "run_zone_retest_replay.py"
+      - "tests/test_zone_retest_replay.py"
+      - ".github/workflows/zone-retest-replay.yml"
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Test window in days (last 30 days reserved for OOS)"
+        required: false
+        default: "90"
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      BACKTEST_DAYS: ${{ inputs.days || '90' }}
+      FEE_RATE: "0.0012"
+      SLIPPAGE_RATE: "0.0002"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/zone-retest-assistant
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Unit tests and compile
+        run: |
+          python -m py_compile zone_retest_assistant.py run_zone_retest_replay.py
+          python -m unittest tests.test_zone_retest_assistant tests.test_zone_retest_replay
+      - name: Download public M1 archives and replay 11 symbols
+        run: python run_zone_retest_replay.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: crypto-desk-zone-retest-results
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 30
