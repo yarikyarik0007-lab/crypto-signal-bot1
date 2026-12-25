@@ -102,7 +102,11 @@ def _result(state: str, direction: str | None, reasons: list[str], **extra) -> d
 
 def _closed_asof(candles: list[dict], interval_ms: int, cutoff_ms: int) -> list[dict]:
     """Keep only bars whose close time is at or before the M15 close."""
-    return [c for c in candles if int(c["t"]) + interval_ms <= cutoff_ms]
+    return [
+        c for c in candles
+        if not isinstance(c, dict) or not _num(c.get("t"))
+        or int(float(c["t"])) + interval_ms <= cutoff_ms
+    ]
 
 
 def analyze_zone_retest(
