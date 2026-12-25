@@ -41,7 +41,7 @@ def parse_rows(payload):
     return sorted({x["t"]:x for x in out}.values(),key=lambda z:z["t"])
 
 async def fetch(session, coin, interval, start, end):
-    params={"symbol":f"{coin}-USDT","interval":interval,"startTime":str(start),"endTime":str(end),"limit":"10"}
+    params={"symbol":f"{coin}-USDT","interval":interval,"startTime":str(start),"endTime":str(end),"limit":"30"}
     async with session.get(BASE+"/openApi/swap/v2/quote/klines",params=params,timeout=aiohttp.ClientTimeout(total=25)) as r:
         body=await r.json(content_type=None)
         if r.status != 200:
@@ -68,8 +68,9 @@ async def main():
     results=[]
     async with aiohttp.ClientSession(timeout=timeout,connector=connector) as session:
         for sid,coin,direction,entry,sl,tp,created in SIGNALS:
-            made=ms(created); first=made//M15*M15
-            if made-first>200_000: first+=M15
+            made=ms(created)
+            # Never inspect a 15m candle that opened before created_at.
+            first=((made+M15-1)//M15)*M15
             end=first+M15
             row={"signal_id":sid,"coin":coin,"direction":direction,"created_at":created,
                  "entry":entry,"stop":sl,"target":tp,"expiry_candle_open_utc":datetime.fromtimestamp(first/1000,timezone.utc).isoformat(),
@@ -115,6 +116,37 @@ async def main():
                 row["data_status"]="API_ERROR"; row["error"]=str(e)[:500]
             results.append(row)
             await asyncio.sleep(0.08)
+    # Separate minute-by-minute audit of live signal 3032. Its recorded 15m
+    # STOP_LOSS candle opened 8 seconds before created_at; only post-created
+    # minute bars are eligible to validate that loss.
+    sid,coin,direction,entry,sl,tp,created=(3032,"DOGE","LONG",0.05048,0.05027172331865098,0.050896553362698035,"2026-12-25T07:15:08.064Z")
+    made=ms(created)
+    first_minute=((made+60_000-1)//60_000)*60_000
+    end_15m=((made+M15-1)//M15)*M15
+    check={"signal_id":sid,"coin":coin,"direction":direction,"created_at":created,
+           "eligible_m1_from_utc":datetime.fromtimestamp(first_minute/1000,timezone.utc).isoformat(),
+           "recorded_exit":"STOP_LOSS","recorded_exit_price":sl,"data_status":"UNKNOWN"}
+    try:
+        mins=await fetch(session,coin,"1m",first_minute,end_15m-1)
+        check["m1_count"]=len(mins)
+        first_hit=None
+        for m in mins:
+            if direction=="LONG":
+                if m["o"]<=sl: first_hit=("STOP_LOSS_GAP",m["o"],m["t"])
+                elif m["o"]>=tp: first_hit=("TAKE_PROFIT",tp,m["t"])
+                elif m["l"]<=sl and m["h"]>=tp: first_hit=("STOP_LOSS_SAME_M1_CONSERVATIVE",sl,m["t"])
+                elif m["l"]<=sl: first_hit=("STOP_LOSS",sl,m["t"])
+                elif m["h"]>=tp: first_hit=("TAKE_PROFIT",tp,m["t"])
+            if first_hit: break
+        check["first_post_signal_hit"]=first_hit[0] if first_hit else "NO_POST_SIGNAL_HIT"
+        check["first_hit_price"]=first_hit[1] if first_hit else None
+        check["first_hit_time_utc"]=datetime.fromtimestamp(first_hit[2]/1000,timezone.utc).isoformat() if first_hit else None
+        check["data_status"]="OK" if len(mins)>=12 else "INCOMPLETE_M1"
+    except Exception as e:
+        check["data_status"]="API_ERROR"; check["error"]=str(e)[:300]
+    with open("expired_daily_artifacts/signal_3032_m1_check.json","w",encoding="utf-8") as f:
+        json.dump(check,f,ensure_ascii=False,indent=2)
+
     fields=sorted({k for r in results for k in r})
     with open("expired_daily_artifacts/expired_signals.csv","w",newline="",encoding="utf-8-sig") as f:
         w=csv.DictWriter(f,fieldnames=fields); w.writeheader(); w.writerows(results)
