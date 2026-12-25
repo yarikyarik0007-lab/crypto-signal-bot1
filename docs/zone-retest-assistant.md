@@ -51,6 +51,6 @@ This module is deliberately standalone. It must not be imported by production fi
 - Entry is the next M15 open. Skip if it deviates from the confirmation close by more than 0.25 ATR(15m); re-anchor the 2R target to the executable entry.
 - Exits are checked in chronological M1 order. If SL and TP are both touched in one M1 bar, count SL first. Missing M1 bars make the trade unresolved if no exit was already established.
 - Research-only timeout: 240 minutes (4 hours), closed at the final M1 close; timeout is counted, not discarded.
-- Costs: 0.12% round-trip fee and 0.02% slippage per side, both converted to R using entry/risk. These are explicit replay assumptions, not a claim about the exact live account fee tier.
+- Costs: 0.12% fee charged once per completed trade (matching the existing research backtest's fee_R = FEE_RATE × entry/risk convention) and 0.02% slippage on each side. Each is converted to R using entry/risk. The fee convention is not a claim about the exact live account fee tier.
 - Default test window is 90 days, with the last 30 days reserved as untouched OOS; 25 days before the window are used only for indicator/zone warm-up. No threshold tuning is performed on OOS.
 - Report includes IS/OOS, per-symbol and per-direction results, net PF, net R, drawdown, costs, dual-hit M1 cases, unresolved data cases and candidate-state diagnostics.
