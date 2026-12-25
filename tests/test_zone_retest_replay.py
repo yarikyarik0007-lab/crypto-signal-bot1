@@ -42,8 +42,21 @@ class ZoneRetestReplayTests(unittest.TestCase):
         self.assertAlmostEqual(result["gross_r"], 0.25)
         self.assertEqual(result["bars_held_m1"], 240)
 
-    def test_insufficient_future_data_is_unresolved(self):
+    def test_early_stop_is_resolved_even_near_data_end(self):
+        rows = minute_rows(0, 12)
+        rows[0].update({"h": 101, "l": 97})
+        result = resolve_trade("LONG", 100, 98, 104, rows)
+        self.assertEqual(result["result"], "LOSS")
+
+    def test_insufficient_future_data_without_exit_is_unresolved(self):
         rows = minute_rows(0, 239)
+        for row in rows:
+            row.update({"h": 101, "l": 99, "c": 100.5})
+        self.assertIsNone(resolve_trade("LONG", 100, 98, 104, rows))
+
+    def test_missing_minute_before_exit_is_unresolved(self):
+        rows = minute_rows(0, 240)
+        rows[1]["t"] += M1_MS
         self.assertIsNone(resolve_trade("LONG", 100, 98, 104, rows))
 
 
