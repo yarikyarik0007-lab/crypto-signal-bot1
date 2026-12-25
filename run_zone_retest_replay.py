@@ -198,7 +198,7 @@ def summarize(trades: list[dict]) -> dict:
         "win_rate_pct": round(100 * len(wins) / len(trades), 2),
         "profit_factor": round(gross_win / gross_loss, 3) if gross_loss else None,
         "gross_r": round(sum(t["gross_r"] for t in trades), 3),
-        "fees_r": round(sum(t["fee_r"] for t in trades), 3),
+        "fees_r": round(sum(t["fees_r"] for t in trades), 3),
         "slippage_r": round(sum(t["slippage_r"] for t in trades), 3),
         "net_r": round(sum(t["net_r"] for t in trades), 3),
         "avg_net_r": round(sum(t["net_r"] for t in trades) / len(trades), 4),
