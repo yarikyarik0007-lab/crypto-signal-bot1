@@ -19,7 +19,7 @@ This is an isolated research prototype. It is not imported by `bot.py` or `strat
 - `CANCELLED`: zone invalidated or price ran too far from the retest.
 
 ## Initial prototype rules (not yet validated)
-1. Input only closed M15/H1/H4 candles. Reject recent gaps, duplicates, misalignment and timeframe mismatch.
+1. M15 input ends at the latest closed M15 candle. H1/H4 inputs are filtered by candle close time: only bars whose close is at or before that M15 close are used. Thus a forming 4h candle is never used as completed context. Validate the full 240-bar H1 zone lookback and 120-bar H4 trend window; reject gaps, duplicates, misalignment, invalid OHLC and negative volume.
 2. Build zones from H1 confirmed pivots using the existing causal `support_zones.py` helper. Require at least two reactions and strength >=55; relevant zone must be within 0.8% of current price.
 3. Require H4 and H1 EMA20/EMA50 direction to agree.
 4. Retest must occur within the latest four closed M15 candles.
@@ -28,7 +28,7 @@ This is an isolated research prototype. It is not imported by `bot.py` or `strat
 7. Require at least 2R of clear room to the nearest opposing H1 zone; target is 2R.
 8. Next-open deviation cap is 0.25 ATR; if exceeded, cancel the entry.
 
-These are transparent starting hypotheses, not proven profitable rules. The numeric thresholds must be tested out of sample before any integration. Fibonacci is not a trigger in this version. No LONG/SHORT is emitted from an unclosed candle.
+Time alignment detail: candle timestamps are candle-open times. For an M15 candle closing at 11:00, the H1 bar opening at 10:00 is usable, but the H4 bar opening at 08:00 is still forming; the latest usable H4 bar opened at 04:00. This avoids look-ahead and the previous false synchronization requirement. The replay must still trim the current unfinished M15 candle before calling the module.\n\nThese are transparent starting hypotheses, not proven profitable rules. The numeric thresholds must be tested out of sample before any integration. Fibonacci is not a trigger in this version. No LONG/SHORT is emitted from an unclosed candle.
 
 ## Returned trade card fields
 Direction/state, context, zone bounds, retest explanation, entry reference, stop, 2R target, volume ratio, next-open deviation cap, invalidation and opposing-zone obstacle. The formatter can turn these into the compact Telegram card later.
