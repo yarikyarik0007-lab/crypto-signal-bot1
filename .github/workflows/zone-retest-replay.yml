@@ -31,7 +31,7 @@ jobs:
       - name: Unit tests and compile
         run: |
           python -m py_compile zone_retest_assistant.py run_zone_retest_replay.py
-          python -m unittest tests.test_zone_retest_assistant tests.test_zone_retest_replay
+          python -m unittest discover -s tests -p 'test_zone_retest_*.py'
       - name: Download public M1 archives and replay 11 symbols
         run: python run_zone_retest_replay.py
       - uses: actions/upload-artifact@v4
