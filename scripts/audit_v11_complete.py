@@ -134,9 +134,9 @@ def hit_one(direction,sl,tp,c):
     if ht: return "TAKE_PROFIT",tp
     return None,None
 
-async def resolve(session,coin,k,cand,entry_mode,m1_cache,expire_after_first_bar=False,use_m1_on_dual=True):
+async def resolve(session,coin,k,cand,entry_mode,m1_cache,expire_after_first_bar=False,use_m1_on_dual=True,entry_offset=1):
     i=cand["i"]; sig=cand["sig"]; d=cand["direction"]; sign=1 if d=="LONG" else -1
-    ei=i+1
+    ei=i+entry_offset
     if ei>=len(k): return None,"NO_NEXT_CANDLE"
     entry=float(sig["entry_price"]) if entry_mode=="signal_close" else float(k[ei]["o"])
     sl=float(sig["sl_price"])
@@ -190,7 +190,7 @@ async def resolve(session,coin,k,cand,entry_mode,m1_cache,expire_after_first_bar
         "stop_pct":abs(entry-sl)/entry*100,"stop_atr":abs(entry-sl)/(cand["atr"] or 1e-30),
         "signal_stop_pct":cand["stop_pct"],"signal_stop_atr":cand["stop_atr"],"atr":cand["atr"]}, "UNRESOLVED"
 
-async def run_variant(session,coin,k,candidates,name,entry_mode,cooldown_from_signal,one_active,expire_after_first_bar=False,use_m1_on_dual=True):
+async def run_variant(session,coin,k,candidates,name,entry_mode,cooldown_from_signal,one_active,expire_after_first_bar=False,use_m1_on_dual=True,entry_offset=1):
     closed=[]; open_rows=[]; expired_rows=[]; skipped=Counter(); selected=0; next_allowed=0; m1_cache={}
     for cand in candidates:
         i=cand["i"]
@@ -200,12 +200,12 @@ async def run_variant(session,coin,k,candidates,name,entry_mode,cooldown_from_si
         # Variant A's cooldown is signal-triggered even if the next-open entry is invalid.
         if cooldown_from_signal:
             next_allowed=i+COOLDOWN
-        row,status=await resolve(session,coin,k,cand,entry_mode,m1_cache,expire_after_first_bar,use_m1_on_dual)
+        row,status=await resolve(session,coin,k,cand,entry_mode,m1_cache,expire_after_first_bar,use_m1_on_dual,entry_offset)
         if row is None:
             skipped[status]+=1
             continue
         row.update({"variant":name,"coin":coin,"score":cand["score"],"signal_time_utc":cand["signal_time"],
-            "entry_time_utc":utc(k[i+1]["t"]),"entry_price":row["entry"],"stop_loss":row["sl"],"take_profit":row["tp"]})
+            "entry_time_utc":utc(k[i+entry_offset]["t"]),"entry_price":row["entry"],"stop_loss":row["sl"],"take_profit":row["tp"]})
         if status=="CLOSED":
             row["exit_time_utc"]=utc(k[row["exit_i"]]["t"]); closed.append(row)
             next_allowed=(i+COOLDOWN) if cooldown_from_signal else (row["exit_i"]+COOLDOWN)
@@ -298,11 +298,15 @@ async def main():
             stop_rows.extend([{"coin":coin,"signal_stop_pct":x["stop_pct"],"signal_stop_atr":x["stop_atr"],
                 "signal_entry":x["signal_price"],"stop_distance":x["stop_distance"],"atr":x["atr"]} for x in candidates])
             variants=[
-                ("A1_signal_close_follow_cooldown_from_signal","signal_close",True,False,False,True),
-                ("A2_next_open_follow_cooldown_from_signal","next_open",True,False,False,True),
-                ("B_next_open_bot_expiry_one_active_cooldown_after_sl_tp","next_open",False,True,True,False)]
-            for name,mode,from_signal,one,expire_first,use_m1 in variants:
-                closed,opened,expired,meta=await run_variant(session,coin,k,candidates,name,mode,from_signal,one,expire_first,use_m1)
+                ("A1_signal_close_follow_cooldown_from_signal","signal_close",True,False,False,True,1),
+                ("A2_next_open_follow_cooldown_from_signal","next_open",True,False,False,True,1),
+                # B uses the first 15m open strictly after signal creation. The bar
+                # opening at the signal boundary may already have started before
+                # Telegram/DB created_at (observed 5-20s latency), so skip it.
+                ("B_timeout_first_post_created_open","next_open",False,True,True,False,2),
+                ("B_follow_until_SLTP_first_post_created_open","next_open",False,True,False,True,2)]
+            for name,mode,from_signal,one,expire_first,use_m1,entry_offset in variants:
+                closed,opened,expired,meta=await run_variant(session,coin,k,candidates,name,mode,from_signal,one,expire_first,use_m1,entry_offset)
                 all_closed.extend(closed); all_open.extend(opened); all_expired.extend(expired)
                 variant_summary.append({"variant":name,"coin":coin,**calc_stats(closed),
                     "expired":len(expired),"unresolved":len(opened),"open_mark_R":sum(x.get("unrealized_R",0) for x in opened),**meta})
@@ -317,7 +321,7 @@ async def main():
                 "signal_close":signal_close,"next_15m_open":next_open,"gap_abs":next_open-signal_close,
                 "gap_pct":(next_open-signal_close)/signal_close*100 if signal_close else None})
     total=[]
-    for name in ["A1_signal_close_follow_cooldown_from_signal","A2_next_open_follow_cooldown_from_signal","B_next_open_bot_expiry_one_active_cooldown_after_sl_tp"]:
+    for name in ["A1_signal_close_follow_cooldown_from_signal","A2_next_open_follow_cooldown_from_signal","B_timeout_first_post_created_open","B_follow_until_SLTP_first_post_created_open"]:
         t=[x for x in all_closed if x["variant"]==name]; o=[x for x in all_open if x["variant"]==name]; e=[x for x in all_expired if x["variant"]==name]
         combined=t+e if name.startswith("B_") else t
         total.append({"variant":name,**calc_stats(combined),"sl_tp_closed":len(t),"expired":len(e),"unresolved":len(o),"open_mark_R":sum(x.get("unrealized_R",0) for x in o)})
@@ -383,8 +387,8 @@ async def main():
         "## Cooldown semantics",
         "- Existing backtest loop advances to exit candle index + 16: its cooldown starts after close.",
         "- Variant A uses a 16-candle pause from signal candle; it does not block overlap while outside cooldown.",
-        "- bot.py + strategy.py expire a live signal after 15 minutes: only the first full 15m candle is eligible; if it touches neither SL nor TP, status becomes EXPIRED / ENTRY_WINDOW_EXPIRED. Live DB stores no result_r or exit_price for EXPIRED.",
-        "- For audit Variant B only, EXPIRED is valued at the close of that first full 15m candle; gross R is directional close-to-entry movement divided by risk, fees_R = FEE * entry / risk, net_R = gross_R - fees_R. Expired outcomes are included in B WR/PF/R, but counted separately.",
+        "- Live strategy.py currently has a 200-second boundary tolerance that can select a 15m candle opened before created_at. This audit intentionally avoids pre-created_at bars: B entries use the first 15m open strictly after signal creation (offset 2 from the closed signal bar in this reconstructed timeline).",
+        "- B_timeout values a no-hit signal at the close of its first post-created_at 15m candle; B_follow_until_SLTP instead follows the same position until SL/TP. Both use next open, one active position per coin, and 16 bars after SL/TP close.",
         "- A1/A2 per-candidate entry and TP comparison is in v11_A1_A2_trade_comparison.csv; gap distribution is in v11_entry_gap_audit.csv.",
         "- Variant B resolves a dual-hit 15m candle exactly like live strategy.py: SL first; the separate M1 audit records the actual minute chronology but does not alter B.",
         "- Variant B applies 16 bars of cooldown only after SL/TP closure. Live SQL cooldown excludes EXPIRED rows (no result_r), so an expired setup does not start the 4h cooldown.",
